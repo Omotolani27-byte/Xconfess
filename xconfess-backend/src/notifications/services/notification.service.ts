@@ -1,7 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThan } from 'typeorm';
+import { Repository, MoreThan, In, LessThan } from 'typeorm';
 import {
   Notification,
   NotificationType,
@@ -19,6 +23,31 @@ import {
   NotificationDeliveryState,
 } from '../delivery-state';
 import { getNotificationChannelPreferences } from '../notification-channel-preferences';
+import {
+  getNotificationRetentionClass,
+  NotificationRetentionClass,
+} from '../notification-retention';
+
+const POLICY_CATEGORIES = [
+  'reactions',
+  'comments',
+  'mentions',
+  'tips',
+  'reports',
+  'system',
+] as const;
+const POLICY_CHANNELS = ['inApp', 'email', 'push'] as const;
+
+type PolicyCategory = (typeof POLICY_CATEGORIES)[number];
+type PolicyChannel = (typeof POLICY_CHANNELS)[number];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
 
 @Injectable()
 export class NotificationService {
@@ -203,8 +232,7 @@ export class NotificationService {
       );
       if (channelPrefs && !channelPrefs.inApp) return false;
 
-      if (this.isQuietHours(preference)) return false;
-      if (await this.isQuietHoursForUser(userId)) return false;
+      if (await this.isQuietHoursForUser(userId, preference)) return false;
 
       return true;
     } catch {
@@ -303,12 +331,9 @@ export class NotificationService {
     }
 
     // Check if we're in quiet hours (check both preference systems)
-    if (!topicPreference?.priority && this.isQuietHours(preference)) {
-      return null;
-    }
     if (
       !topicPreference?.priority &&
-      (await this.isQuietHoursForUser(dto.userId))
+      (await this.isQuietHoursForUser(dto.userId, preference))
     ) {
       return null;
     }
@@ -361,6 +386,10 @@ export class NotificationService {
         {
           notificationId: notification.id,
           userId: dto.userId,
+          type: dto.type,
+          title: dto.title,
+          message: dto.message,
+          metadata: dto.metadata,
         },
         { jobId: `email-${notification.id}` },
       );
@@ -535,6 +564,60 @@ export class NotificationService {
     );
   }
 
+  async clearNotificationHistory(
+    userId: string,
+    retentionDays: number,
+    batchSize: number,
+  ): Promise<{
+    removedCount: number;
+    unreadCount: number;
+    hasMore: boolean;
+    retentionDays: number;
+  }> {
+    const activityTypes = Object.values(NotificationType).filter(
+      (type) =>
+        getNotificationRetentionClass(type) ===
+        NotificationRetentionClass.ACTIVITY,
+    );
+    const cutoff = new Date(
+      Date.now() - retentionDays * 24 * 60 * 60 * 1000,
+    );
+    const criteria = {
+      userId,
+      type: In(activityTypes),
+      createdAt: LessThan(cutoff),
+    };
+    const candidates = await this.notificationRepository.find({
+      where: criteria,
+      select: ['id'],
+      order: { createdAt: 'ASC' },
+      take: batchSize,
+    });
+
+    let removedCount = 0;
+    if (candidates.length > 0) {
+      const result = await this.notificationRepository.delete({
+        ...criteria,
+        id: In(candidates.map(({ id }) => id)),
+      });
+      removedCount = result.affected ?? 0;
+    }
+
+    const [unreadCount, remainingCount] = await Promise.all([
+      this.notificationRepository.count({
+        where: { userId, isRead: false },
+      }),
+      this.notificationRepository.count({ where: criteria }),
+    ]);
+
+    return {
+      removedCount,
+      unreadCount,
+      hasMore: remainingCount > 0,
+      retentionDays,
+    };
+  }
+
   async getUserPreference(userId: string): Promise<NotificationPreference> {
     let preference = await this.preferenceRepository.findOne({
       where: { userId },
@@ -555,6 +638,201 @@ export class NotificationService {
     const preference = await this.getUserPreference(userId);
     Object.assign(preference, updates);
     return this.preferenceRepository.save(preference);
+  }
+
+  async getEffectiveNotificationPolicy(userId: string) {
+    const [preference, user] = await Promise.all([
+      this.getUserPreference(userId),
+      this.userRepository.findOne({ where: { id: Number(userId) } }),
+    ]);
+    const stored = user?.notificationPreferences || {};
+    const preferences = {
+      reactions: this.readCategoryPreferences(
+        stored.reactions ?? stored.reaction,
+      ),
+      comments: this.readCategoryPreferences(
+        stored.comments ?? stored.comment,
+      ),
+      mentions: this.readCategoryPreferences(
+        stored.mentions ?? stored.mention,
+      ),
+      tips: this.readCategoryPreferences(stored.tips ?? stored.tip),
+      reports: this.readCategoryPreferences(
+        stored.reports ?? stored.moderation,
+      ),
+      system: this.readCategoryPreferences(stored.system),
+      enableQuietHours:
+        typeof stored.enableQuietHours === 'boolean'
+          ? stored.enableQuietHours
+          : preference.enableQuietHours,
+      quietHoursStart:
+        typeof stored.quietHoursStart === 'string'
+          ? stored.quietHoursStart.slice(0, 5)
+          : preference.quietHoursStart?.slice(0, 5) ?? '22:00',
+      quietHoursEnd:
+        typeof stored.quietHoursEnd === 'string'
+          ? stored.quietHoursEnd.slice(0, 5)
+          : preference.quietHoursEnd?.slice(0, 5) ?? '08:00',
+      timezone:
+        typeof stored.timezone === 'string'
+          ? stored.timezone
+          : preference.timezone ?? null,
+    };
+
+    const effectiveCategories = Object.fromEntries(
+      POLICY_CATEGORIES.map((category) => {
+        const categoryPreferences = preferences[category];
+        const channels = Object.fromEntries(
+          POLICY_CHANNELS.map((channel) => {
+            const requested = categoryPreferences[channel];
+            if (!requested) {
+              return [channel, { enabled: false, status: 'disabled' }];
+            }
+            if (channel === 'inApp') {
+              const enabled = preference.enableInAppNotifications;
+              return [
+                channel,
+                {
+                  enabled,
+                  status: enabled ? 'enabled' : 'disabled',
+                },
+              ];
+            }
+            if (channel === 'email') {
+              if (!preference.enableEmailNotifications) {
+                return [channel, { enabled: false, status: 'disabled' }];
+              }
+              if (!preference.emailAddress) {
+                return [channel, { enabled: false, status: 'disabled' }];
+              }
+              if (!user?.emailVerified) {
+                return [
+                  channel,
+                  { enabled: false, status: 'unverified' },
+                ];
+              }
+              return [channel, { enabled: true, status: 'enabled' }];
+            }
+            return [channel, { enabled: false, status: 'unverified' }];
+          }),
+        );
+        return [category, channels];
+      }),
+    );
+
+    return {
+      preferences,
+      effective: {
+        categories: effectiveCategories,
+        quietHours: {
+          enabled: preferences.enableQuietHours,
+          start: preferences.quietHoursStart,
+          end: preferences.quietHoursEnd,
+          timezone: preferences.timezone,
+        },
+      },
+    };
+  }
+
+  async updateEffectiveNotificationPreferences(
+    userId: string,
+    updates: unknown,
+  ): Promise<void> {
+    if (!isRecord(updates)) {
+      throw new BadRequestException('Notification preferences must be an object');
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { id: Number(userId) },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    const patch: Record<string, unknown> = {};
+    for (const category of POLICY_CATEGORIES) {
+      if (updates[category] === undefined) continue;
+      if (!isRecord(updates[category])) {
+        throw new BadRequestException(
+          `Notification preference "${category}" must be an object`,
+        );
+      }
+      const channels: Record<string, boolean> = {};
+      for (const channel of POLICY_CHANNELS) {
+        const value = updates[category][channel];
+        if (value !== undefined) {
+          if (typeof value !== 'boolean') {
+            throw new BadRequestException(
+              `Notification preference "${category}.${channel}" must be a boolean`,
+            );
+          }
+          channels[channel] = value;
+        }
+      }
+      patch[category] = {
+        ...(isRecord(user.notificationPreferences?.[category])
+          ? user.notificationPreferences[category]
+          : {}),
+        ...channels,
+      };
+    }
+
+    for (const field of [
+      'enableQuietHours',
+      'quietHoursStart',
+      'quietHoursEnd',
+      'timezone',
+    ] as const) {
+      if (updates[field] === undefined) continue;
+      const valid =
+        field === 'enableQuietHours'
+          ? typeof updates[field] === 'boolean'
+          : updates[field] === null || typeof updates[field] === 'string';
+      if (!valid) {
+        throw new BadRequestException(
+          `Notification preference "${field}" is invalid`,
+        );
+      }
+      patch[field] = updates[field];
+    }
+
+    user.notificationPreferences = {
+      ...(user.notificationPreferences || {}),
+      ...patch,
+    };
+    await this.userRepository.save(user);
+
+    const preferenceUpdates: Partial<NotificationPreference> = {};
+    if (typeof patch.enableQuietHours === 'boolean') {
+      preferenceUpdates.enableQuietHours = patch.enableQuietHours;
+    }
+    const quietHoursStart = patch.quietHoursStart;
+    if (isNullableString(quietHoursStart)) {
+      preferenceUpdates.quietHoursStart = quietHoursStart;
+    }
+    const quietHoursEnd = patch.quietHoursEnd;
+    if (isNullableString(quietHoursEnd)) {
+      preferenceUpdates.quietHoursEnd = quietHoursEnd;
+    }
+    const timezone = patch.timezone;
+    if (isNullableString(timezone)) {
+      preferenceUpdates.timezone = timezone;
+    }
+    if (Object.keys(preferenceUpdates).length > 0) {
+      await this.updateUserPreference(userId, preferenceUpdates);
+    }
+  }
+
+  private readCategoryPreferences(value: unknown): Record<PolicyChannel, boolean> {
+    const saved = isRecord(value) ? value : {};
+    return Object.fromEntries(
+      POLICY_CHANNELS.map((channel) => [
+        channel,
+        typeof value === 'boolean'
+          ? value
+          : typeof saved[channel] === 'boolean'
+            ? saved[channel]
+            : true,
+      ]),
+    ) as Record<PolicyChannel, boolean>;
   }
 
   private async getRecentMessageNotifications(
@@ -642,41 +920,32 @@ export class NotificationService {
     }
   }
 
-  private async isQuietHoursForUser(userId: string): Promise<boolean> {
-    try {
-      const user = await this.userRepository.findOne({ where: { id: Number(userId) } });
-      if (!user) return false;
+  private async isQuietHoursForUser(
+    userId: string,
+    fallback?: NotificationPreference,
+  ): Promise<boolean> {
+    const user = await this.userRepository.findOne({
+      where: { id: Number(userId) },
+    });
+    const prefs = user?.notificationPreferences || {};
+    const enabled =
+      typeof prefs.enableQuietHours === 'boolean'
+        ? prefs.enableQuietHours
+        : fallback?.enableQuietHours;
+    if (!enabled) return false;
 
-      const prefs = user.notificationPreferences || {};
-      if (!prefs.enableQuietHours) return false;
-
-      const quietStart: string = prefs.quietHoursStart;
-      const quietEnd: string = prefs.quietHoursEnd;
-      if (!quietStart || !quietEnd) return false;
-
-      const now = new Date();
-      const currentTime = now.toTimeString().slice(0, 8);
-      return currentTime >= quietStart && currentTime <= quietEnd;
-    } catch {
-      return false;
-    }
-  }
-
-  private isQuietHours(preference: NotificationPreference): boolean {
-    if (
-      !preference.enableQuietHours ||
-      !preference.quietHoursStart ||
-      !preference.quietHoursEnd
-    ) {
-      return false;
-    }
+    const quietStart: string | null =
+      typeof prefs.quietHoursStart === 'string'
+        ? prefs.quietHoursStart
+        : fallback?.quietHoursStart ?? null;
+    const quietEnd: string | null =
+      typeof prefs.quietHoursEnd === 'string'
+        ? prefs.quietHoursEnd
+        : fallback?.quietHoursEnd ?? null;
+    if (!quietStart || !quietEnd) return false;
 
     const now = new Date();
     const currentTime = now.toTimeString().slice(0, 8);
-
-    return (
-      currentTime >= preference.quietHoursStart &&
-      currentTime <= preference.quietHoursEnd
-    );
+    return currentTime >= quietStart && currentTime <= quietEnd;
   }
 }

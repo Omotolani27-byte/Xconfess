@@ -26,6 +26,33 @@ interface NotificationPreferences {
 
 type CategoryKey = 'reactions' | 'comments' | 'mentions' | 'tips' | 'reports' | 'system';
 type ChannelKey = 'inApp' | 'email' | 'push';
+type EffectiveChannelStatus = 'enabled' | 'disabled' | 'unverified';
+
+interface EffectiveNotificationPolicy {
+  categories: Record<
+    CategoryKey,
+    Record<ChannelKey, { enabled: boolean; status: EffectiveChannelStatus }>
+  >;
+  quietHours: {
+    enabled: boolean;
+    start: string;
+    end: string;
+    timezone: string | null;
+  };
+}
+
+interface EffectivePreferencesResponse {
+  preferences: NotificationPreferences;
+  effective: EffectiveNotificationPolicy;
+}
+
+const RETENTION_OPTIONS = [
+  { value: 0, label: 'All nonessential history' },
+  { value: 30, label: 'Activity older than 30 days' },
+  { value: 90, label: 'Activity older than 90 days' },
+  { value: 180, label: 'Activity older than 180 days' },
+  { value: 365, label: 'Activity older than 365 days' },
+];
 
 const DEFAULT_PREFS: NotificationPreferences = {
   reactions: { inApp: true, email: true, push: true },
@@ -57,8 +84,14 @@ const CHANNELS: { key: ChannelKey; label: string; icon: React.ReactNode }[] = [
 
 export default function NotificationSettingsPage() {
   const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFS);
+  const [confirmedEffective, setConfirmedEffective] =
+    useState<EffectiveNotificationPolicy | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [cleanupDays, setCleanupDays] = useState(90);
+  const [cleaning, setCleaning] = useState(false);
+  const [confirmingCleanup, setConfirmingCleanup] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useGlobalToast();
 
@@ -66,24 +99,14 @@ export default function NotificationSettingsPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch('/api/users/notification-preferences', { credentials: 'include' });
+      const response = await fetch('/api/notifications/preferences/effective', { credentials: 'include' });
       if (!response.ok) {
         const error = await normalizeApiError(response);
         throw new Error(error.message);
       }
-      const data = await response.json();
-      setPreferences({
-        reactions: { inApp: true, email: true, push: true, ...data.reactions },
-        comments: { inApp: true, email: true, push: true, ...data.comments },
-        mentions: { inApp: true, email: true, push: true, ...data.mentions },
-        tips: { inApp: true, email: true, push: true, ...data.tips },
-        reports: { inApp: true, email: true, push: true, ...data.reports },
-        system: { inApp: true, email: true, push: true, ...data.system },
-        enableQuietHours: data.enableQuietHours ?? false,
-        quietHoursStart: data.quietHoursStart ?? '22:00',
-        quietHoursEnd: data.quietHoursEnd ?? '08:00',
-        timezone: data.timezone ?? null,
-      });
+      const data = await response.json() as EffectivePreferencesResponse;
+      setPreferences(data.preferences);
+      setConfirmedEffective(data.effective);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load notification preferences');
     } finally {
@@ -119,8 +142,8 @@ export default function NotificationSettingsPage() {
         timezone: preferences.timezone,
       };
 
-      const response = await fetch('/api/users/notification-preferences', {
-        method: 'PATCH',
+      const response = await fetch('/api/notifications/preferences/effective', {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
@@ -130,12 +153,52 @@ export default function NotificationSettingsPage() {
         const error = await normalizeApiError(response);
         throw new Error(error.message);
       }
+      const confirmed = await response.json() as EffectivePreferencesResponse;
+      setPreferences(confirmed.preferences);
+      setConfirmedEffective(confirmed.effective);
       toast.success('Notification preferences saved');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to save preferences');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleClearHistory = async () => {
+    setCleaning(true);
+    setCleanupMessage(null);
+    try {
+      const response = await fetch(
+        `/api/notifications/history?retentionDays=${cleanupDays}&limit=50`,
+        { method: 'DELETE', credentials: 'include' },
+      );
+      if (!response.ok) {
+        const error = await normalizeApiError(response);
+        throw new Error(error.message);
+      }
+      const result = await response.json() as {
+        removedCount: number;
+        unreadCount: number;
+        hasMore: boolean;
+      };
+      setCleanupMessage(
+        `${result.removedCount} notifications cleared. ${result.unreadCount} unread remain.${
+          result.hasMore ? ' More eligible history remains; clear again to process the next batch.' : ''
+        }`,
+      );
+      setConfirmingCleanup(false);
+    } catch (error) {
+      setCleanupMessage(
+        error instanceof Error ? error.message : 'Failed to clear notification history',
+      );
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const describeStatus = (status: EffectiveChannelStatus) => {
+    if (status === 'unverified') return 'unverified';
+    return status === 'enabled' ? 'on' : 'off';
   };
 
   if (loading) {
@@ -171,6 +234,58 @@ export default function NotificationSettingsPage() {
         </p>
       </div>
 
+      {confirmedEffective && (
+        <section
+          aria-labelledby="effective-notifications-heading"
+          className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6"
+        >
+          <h2 id="effective-notifications-heading" className="text-lg font-semibold text-white">
+            Effective delivery
+          </h2>
+          <p className="text-sm text-gray-400 mt-1">
+            Confirmed server policy; pending edits are not reflected here.
+          </p>
+          <ul className="mt-4 space-y-3">
+            {CATEGORIES.map((category) => {
+              const channels = confirmedEffective.categories[category.key];
+              const delivery = CHANNELS.map((channel) => {
+                const state = channels[channel.key];
+                return `${channel.label} ${describeStatus(state.status)}`;
+              }).join(', ');
+              return (
+                <li key={category.key} className="flex items-center justify-between gap-4 text-sm">
+                  <span className="text-gray-200">
+                    <strong>{category.label}:</strong> {delivery}
+                  </span>
+                  <a
+                    className="shrink-0 text-purple-300 underline underline-offset-2"
+                    href={`#category-${category.key}`}
+                    aria-label={`Edit ${category.label} notification settings`}
+                  >
+                    Edit
+                  </a>
+                </li>
+              );
+            })}
+            <li className="flex items-center justify-between gap-4 text-sm">
+              <span className="text-gray-200">
+                <strong>Quiet hours:</strong>{' '}
+                {confirmedEffective.quietHours.enabled
+                  ? `On, ${confirmedEffective.quietHours.start}–${confirmedEffective.quietHours.end}`
+                  : 'Off'}
+              </span>
+              <a
+                className="shrink-0 text-purple-300 underline underline-offset-2"
+                href="#quiet-hours"
+                aria-label="Edit quiet hours settings"
+              >
+                Edit
+              </a>
+            </li>
+          </ul>
+        </section>
+      )}
+
       {/* Category × Channel Matrix */}
       <div className="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden mb-6">
         <div className="overflow-x-auto">
@@ -190,7 +305,7 @@ export default function NotificationSettingsPage() {
             </thead>
             <tbody>
               {CATEGORIES.map((cat) => (
-                <tr key={cat.key} className="border-b border-zinc-800 last:border-0 hover:bg-zinc-800/50">
+                <tr id={`category-${cat.key}`} key={cat.key} className="border-b border-zinc-800 last:border-0 hover:bg-zinc-800/50">
                   <td className="p-4">
                     <p className="text-white font-medium">{cat.label}</p>
                     <p className="text-gray-500 text-sm">{cat.description}</p>
@@ -198,7 +313,10 @@ export default function NotificationSettingsPage() {
                   {CHANNELS.map((ch) => (
                     <td key={ch.key} className="p-4 text-center">
                       <button
+                        type="button"
                         onClick={() => toggleChannel(cat.key, ch.key)}
+                        aria-label={`${cat.label} ${ch.label}`}
+                        aria-pressed={preferences[cat.key][ch.key]}
                         className={`w-10 h-6 rounded-full transition-colors relative ${
                           preferences[cat.key][ch.key] ? 'bg-purple-600' : 'bg-zinc-700'
                         }`}
@@ -219,7 +337,7 @@ export default function NotificationSettingsPage() {
       </div>
 
       {/* Quiet Hours */}
-      <div className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
+      <div id="quiet-hours" className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
             <Moon className="w-6 h-6 text-indigo-400" />
@@ -229,7 +347,10 @@ export default function NotificationSettingsPage() {
             </div>
           </div>
           <button
+            type="button"
             onClick={() => setPreferences((p) => ({ ...p, enableQuietHours: !p.enableQuietHours }))}
+            aria-label="Quiet hours"
+            aria-pressed={preferences.enableQuietHours}
             className={`w-12 h-7 rounded-full transition-colors relative ${
               preferences.enableQuietHours ? 'bg-purple-600' : 'bg-zinc-700'
             }`}
@@ -246,8 +367,9 @@ export default function NotificationSettingsPage() {
           <div className="flex flex-wrap gap-4 mt-4">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-gray-400" />
-              <label className="text-sm text-gray-300">From:</label>
+              <label htmlFor="quiet-hours-start" className="text-sm text-gray-300">From:</label>
               <input
+                id="quiet-hours-start"
                 type="time"
                 value={preferences.quietHoursStart || '22:00'}
                 onChange={(e) => setPreferences((p) => ({ ...p, quietHoursStart: e.target.value }))}
@@ -256,8 +378,9 @@ export default function NotificationSettingsPage() {
             </div>
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-gray-400" />
-              <label className="text-sm text-gray-300">To:</label>
+              <label htmlFor="quiet-hours-end" className="text-sm text-gray-300">To:</label>
               <input
+                id="quiet-hours-end"
                 type="time"
                 value={preferences.quietHoursEnd || '08:00'}
                 onChange={(e) => setPreferences((p) => ({ ...p, quietHoursEnd: e.target.value }))}
@@ -267,6 +390,63 @@ export default function NotificationSettingsPage() {
           </div>
         )}
       </div>
+
+      <section aria-labelledby="notification-history-heading" className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
+        <h2 id="notification-history-heading" className="text-lg font-semibold text-white">
+          Notification history
+        </h2>
+        <p className="text-sm text-gray-400 mt-1">
+          Clear only your older activity notifications. System notices and audit records are retained.
+          Each action processes at most 50 notifications.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="notification-retention" className="text-sm text-gray-300">
+            Remove:
+          </label>
+          <select
+            id="notification-retention"
+            value={cleanupDays}
+            onChange={(event) => setCleanupDays(Number(event.target.value))}
+            className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white"
+          >
+            {RETENTION_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setConfirmingCleanup(true)}
+            disabled={cleaning || confirmingCleanup}
+            className="px-4 py-2 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-50 rounded-lg text-white"
+          >
+            Clear history
+          </button>
+          {confirmingCleanup && (
+            <div className="w-full" role="group" aria-label="Confirm notification history cleanup">
+              <p className="text-sm text-amber-200">
+                This permanently removes the selected activity history in batches of 50.
+              </p>
+              <button
+                type="button"
+                onClick={handleClearHistory}
+                disabled={cleaning}
+                className="mt-2 mr-2 px-4 py-2 bg-red-700 hover:bg-red-600 disabled:opacity-50 rounded-lg text-white"
+              >
+                {cleaning ? 'Clearing…' : 'Confirm clear history'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingCleanup(false)}
+                disabled={cleaning}
+                className="mt-2 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 disabled:opacity-50 rounded-lg text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+        {cleanupMessage && <p role="status" className="mt-3 text-sm text-gray-300">{cleanupMessage}</p>}
+      </section>
 
       {/* Save Button */}
       <button

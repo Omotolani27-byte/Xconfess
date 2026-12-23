@@ -8,6 +8,8 @@ import {
   Query,
   UseGuards,
   Request,
+  Delete,
+  BadRequestException,
 } from '@nestjs/common';
 import { NotificationService } from './services/notification.service';
 import {
@@ -15,11 +17,20 @@ import {
   NotificationQueryDto,
 } from './dto/notification.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  DEFAULT_NOTIFICATION_RETENTION_DAYS,
+  isNotificationRetentionDays,
+  MAX_NOTIFICATION_CLEANUP_BATCH_SIZE,
+} from './notification-retention';
+import { NotificationGateway } from './gateways/notification.gateway';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationController {
-  constructor(private readonly notificationService: NotificationService) {}
+  constructor(
+    private readonly notificationService: NotificationService,
+    private readonly notificationGateway: NotificationGateway,
+  ) {}
 
   @Get()
   async getNotifications(@Request() req, @Query() query: NotificationQueryDto) {
@@ -63,5 +74,62 @@ export class NotificationController {
   ) {
     const userId = req.user.id;
     return this.notificationService.updateUserPreference(userId, dto);
+  }
+
+  @Get('preferences/effective')
+  async getEffectivePreferences(@Request() req) {
+    return this.notificationService.getEffectiveNotificationPolicy(
+      String(req.user.id),
+    );
+  }
+
+  @Put('preferences/effective')
+  async updateEffectivePreferences(
+    @Request() req,
+    @Body() dto: unknown,
+  ) {
+    const userId = String(req.user.id);
+    await this.notificationService.updateEffectiveNotificationPreferences(
+      userId,
+      dto,
+    );
+    return this.notificationService.getEffectiveNotificationPolicy(userId);
+  }
+
+  @Delete('history')
+  async clearNotificationHistory(
+    @Request() req,
+    @Query('retentionDays') retentionDays?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const days =
+      retentionDays === undefined
+        ? DEFAULT_NOTIFICATION_RETENTION_DAYS
+        : Number(retentionDays);
+    const batchSize = limit === undefined ? 50 : Number(limit);
+
+    if (days !== 0 && !isNotificationRetentionDays(days)) {
+      throw new BadRequestException(
+        `retentionDays must be 0, ${[30, 90, 180, 365].join(', ')}`,
+      );
+    }
+    if (
+      !Number.isInteger(batchSize) ||
+      batchSize < 1 ||
+      batchSize > MAX_NOTIFICATION_CLEANUP_BATCH_SIZE
+    ) {
+      throw new BadRequestException(
+        `limit must be an integer between 1 and ${MAX_NOTIFICATION_CLEANUP_BATCH_SIZE}`,
+      );
+    }
+
+    const userId = String(req.user.id);
+    const result = await this.notificationService.clearNotificationHistory(
+      userId,
+      days,
+      batchSize,
+    );
+    await this.notificationGateway.syncUser(userId);
+    return result;
   }
 }

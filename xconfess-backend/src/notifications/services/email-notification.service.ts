@@ -21,6 +21,8 @@ export class EmailNotificationService {
     private configService: ConfigService,
     @InjectRepository(NotificationPreference)
     private preferenceRepository: Repository<NotificationPreference>,
+    @InjectRepository(Notification)
+    private notificationRepository: Repository<Notification>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
   ) {
@@ -46,55 +48,154 @@ export class EmailNotificationService {
   }
 
   async sendEmail(data: NotificationJobData) {
-    const userId = data.userId;
+    const resolvedData = await this.resolveNotificationJobData(data);
+    if (!resolvedData) {
+      this.logDiscarded(data.type || 'unknown', 'notification_missing');
+      return;
+    }
+
+    const blockReason =
+      await this.getEmailDeliveryBlockReason(resolvedData);
+    if (blockReason) {
+      this.logDiscarded(resolvedData.type, blockReason);
+      return;
+    }
+
+    const userId = resolvedData.userId;
     const mockNotification = {
-      id: data._meta?.originalJobId || 'job-' + Date.now(),
-      type: data.type,
+      id: resolvedData.notificationId || resolvedData._meta?.originalJobId || 'job-' + Date.now(),
+      type: resolvedData.type,
       userId: userId,
-      title: data.title,
-      message: data.message,
-      metadata: data.metadata,
+      title: resolvedData.title,
+      message: resolvedData.message,
+      metadata: resolvedData.metadata,
     } as Notification;
 
     const preference = await this.preferenceRepository.findOne({
       where: { userId },
+    });
+    if (!preference?.emailAddress) return;
+
+    await this.sendNotificationEmail(mockNotification, preference.emailAddress);
+    if (resolvedData.notificationId) {
+      await this.notificationRepository.update(resolvedData.notificationId, {
+        isEmailSent: true,
+        emailSentAt: new Date(),
+      });
+    }
+  }
+
+  async getEmailDeliveryBlockReason(
+    data: NotificationJobData,
+  ): Promise<string | null> {
+    const resolvedData = await this.resolveNotificationJobData(data);
+    if (!resolvedData) return 'notification_missing';
+    data = resolvedData;
+
+    const preference = await this.preferenceRepository.findOne({
+      where: { userId: data.userId },
     });
     if (
       !preference ||
       !preference.enableEmailNotifications ||
       !preference.emailAddress
     ) {
-      this.logDiscarded(data.type, 'channel_disabled_or_unconfigured');
-      return;
+      return 'channel_disabled_or_unconfigured';
     }
     if (
       data.type === NotificationType.NEW_MESSAGE &&
       !preference.emailNewMessage
     ) {
-      this.logDiscarded(data.type, 'event_disabled');
-      return;
+      return 'event_disabled';
     }
     if (
       data.type === NotificationType.MESSAGE_BATCH &&
       !preference.emailMessageBatch
     ) {
-      this.logDiscarded(data.type, 'event_disabled');
-      return;
+      return 'event_disabled';
     }
 
     const user = await this.userRepository.findOne({
-      where: { id: Number(userId) },
+      where: { id: Number(data.userId) },
     });
+    if (!user || !user.emailVerified) return 'email_unverified';
+    if (user.privacySettings?.dataProcessingConsent === false) {
+      return 'consent_withdrawn';
+    }
+    const actorId =
+      data.metadata?.actorId ||
+      data.metadata?.senderId ||
+      data.metadata?.initiatorId;
+    const recipientId = Number(data.userId);
+    const numericActorId = Number(actorId);
+    if (
+      Number.isSafeInteger(recipientId) &&
+      Number.isSafeInteger(numericActorId) &&
+      recipientId > 0 &&
+      numericActorId > 0 &&
+      recipientId !== numericActorId
+    ) {
+      const actor = await this.userRepository.findOne({
+        where: { id: numericActorId },
+      });
+      if (
+        user.isUserBlocked?.(numericActorId) ||
+        actor?.isUserBlocked?.(recipientId) ||
+        user.isUserMuted?.(numericActorId)
+      ) {
+        return 'actor_blocked_or_muted';
+      }
+    }
+    if (
+      user.notificationPreferences?.topicPreferences?.[
+        String(data.metadata?.topic || '')
+      ]?.muted
+    ) {
+      return 'topic_muted';
+    }
+
     const channelPreferences = getNotificationChannelPreferences(
-      user?.notificationPreferences,
+      user.notificationPreferences,
       data.type as NotificationType,
     );
     if (channelPreferences && !channelPreferences.email) {
-      this.logDiscarded(data.type, 'current_channel_preference_disabled');
-      return;
+      return 'current_channel_preference_disabled';
     }
 
-    await this.sendNotificationEmail(mockNotification, preference.emailAddress);
+    if (data.notificationId) {
+      const notification = await this.notificationRepository.findOne({
+        where: { id: data.notificationId },
+        select: ['id', 'isEmailSent'],
+      });
+      if (notification?.isEmailSent) return 'already_delivered';
+    }
+
+    return null;
+  }
+
+  private async resolveNotificationJobData(
+    data: NotificationJobData,
+  ): Promise<NotificationJobData | null> {
+    if (
+      typeof data.type === 'string' &&
+      typeof data.title === 'string' &&
+      typeof data.message === 'string'
+    ) {
+      return data;
+    }
+    if (!data.notificationId) return null;
+
+    const notification = await this.notificationRepository.findOne({
+      where: { id: data.notificationId, userId: data.userId },
+    });
+    if (!notification) return null;
+    return {
+      ...data,
+      type: notification.type,
+      title: notification.title,
+      message: notification.message,
+      metadata: notification.metadata,
+    };
   }
 
   private logDiscarded(type: string, reason: string): void {

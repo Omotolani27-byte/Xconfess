@@ -5,6 +5,7 @@ import {
   IsString,
   IsEmail,
   IsNumber,
+  IsObject,
   Min,
   Max,
 } from 'class-validator';

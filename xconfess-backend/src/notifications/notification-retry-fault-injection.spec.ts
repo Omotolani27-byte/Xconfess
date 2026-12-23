@@ -490,6 +490,14 @@ describe('EmailNotificationService — SMTP failure propagation (#115)', () => {
     const emailService = new EmailNotificationService(
       configService as any,
       preferenceRepo as any,
+      { findOne: jest.fn().mockResolvedValue(null), update: jest.fn() } as any,
+      {
+        findOne: jest.fn().mockResolvedValue({
+          emailVerified: true,
+          privacySettings: {},
+          notificationPreferences: {},
+        }),
+      } as any,
     );
 
     // Patch the private transporter to simulate SMTP failure
@@ -527,6 +535,8 @@ describe('EmailNotificationService — SMTP failure propagation (#115)', () => {
     const emailService = new EmailNotificationService(
       configService as any,
       preferenceRepo as any,
+      { findOne: jest.fn().mockResolvedValue(null), update: jest.fn() } as any,
+      { findOne: jest.fn().mockResolvedValue({ emailVerified: true }) } as any,
     );
     (emailService as any).transporter = { sendMail: jest.fn() };
 
@@ -549,6 +559,8 @@ describe('EmailNotificationService — SMTP failure propagation (#115)', () => {
     const emailService = new EmailNotificationService(
       configService as any,
       preferenceRepo as any,
+      { findOne: jest.fn().mockResolvedValue(null), update: jest.fn() } as any,
+      { findOne: jest.fn().mockResolvedValue({ emailVerified: true }) } as any,
     );
     (emailService as any).transporter = { sendMail: jest.fn() };
 

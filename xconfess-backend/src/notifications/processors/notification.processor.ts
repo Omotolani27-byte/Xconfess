@@ -1,10 +1,12 @@
 import { Processor, OnWorkerEvent, InjectQueue, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
+import { CorrelationContext } from '../../common/correlation/correlation.context';
 import { EmailNotificationService } from '../services/email-notification.service';
 import { NotificationType } from '../entities/notification.entity';
 import { AppLogger } from '../../logger/logger.service';
 import { QUEUE_WORKER_CONCURRENCY } from '../../config/queue-concurrency.config';
+import { parseNotificationJobData } from '../notification-event-contract';
 
 export const NOTIFICATION_QUEUE = 'notifications';
 export const NOTIFICATION_DLQ = 'notifications-dlq';
@@ -14,6 +16,7 @@ export interface NotificationJobData {
   type: string; // Unified with NotificationType or string
   title: string;
   message: string;
+  notificationId?: string;
   metadata?: any;
   correlationId?: string;
   _meta?: {
@@ -24,7 +27,34 @@ export interface NotificationJobData {
     replayJobId?: string;
     replayedAt?: string;
     replayOutcome?: 'replayed' | 'deduplicated';
+    failureClass?: 'permanent' | 'transient';
   };
+}
+
+export function classifyNotificationFailure(
+  error: unknown,
+): 'permanent' | 'transient' {
+  if (!error || typeof error !== 'object') return 'transient';
+
+  const candidate = error as {
+    code?: unknown;
+    responseCode?: unknown;
+    statusCode?: unknown;
+  };
+  const code =
+    typeof candidate.code === 'string' ? candidate.code.toUpperCase() : '';
+  const responseCode = Number(candidate.responseCode);
+
+  if (
+    (Number.isInteger(responseCode) &&
+      responseCode >= 500 &&
+      responseCode < 600) ||
+    ['EENVELOPE', 'EINVAL', 'MAIL_INVALID_RECIPIENT'].includes(code)
+  ) {
+    return 'permanent';
+  }
+
+  return 'transient';
 }
 
 @Processor(NOTIFICATION_QUEUE, {
@@ -87,7 +117,9 @@ export class NotificationProcessor extends WorkerHost {
     }
 
     const startedAt = Date.now();
-    await this.emailNotificationService.sendEmail(job.data);
+    await this.emailNotificationService.sendEmail(
+      parseNotificationJobData(job.data),
+    );
     this.appLogger.observeTimer(
       'notification_queue_processing_duration_ms',
       Date.now() - startedAt,
@@ -160,6 +192,7 @@ export class NotificationProcessor extends WorkerHost {
             failedAt: new Date().toISOString(),
             attemptsMade: job.attemptsMade,
             lastError: error.message,
+            failureClass: classifyNotificationFailure(error),
           },
         },
         {
