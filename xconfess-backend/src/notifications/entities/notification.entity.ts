@@ -18,6 +18,13 @@ export enum NotificationType {
   COMMENT_REPLY = "comment_reply",
 }
 
+export enum NotificationDeliveryStatus {
+  QUEUED = "queued",
+  DELIVERED = "delivered",
+  FAILED = "failed",
+  SUPPRESSED = "suppressed",
+}
+
 @Entity("notifications")
 export class Notification {
   @PrimaryGeneratedColumn("uuid")
@@ -58,7 +65,7 @@ export class Notification {
     topic?: string;
   };
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Column({ type: "varchar", length: 255, nullable: true })
   @Index({ unique: true })
   sourceKey: string | null;
 
@@ -73,6 +80,21 @@ export class Notification {
 
   @Column({ type: "timestamp", nullable: true })
   emailSentAt: Date;
+
+  @Column({
+    name: "email_delivery_status",
+    type: "varchar",
+    length: 16,
+    nullable: true,
+  })
+  emailDeliveryStatus: NotificationDeliveryStatus | null;
+
+  @Column({
+    name: "email_delivery_updated_at",
+    type: "timestamptz",
+    nullable: true,
+  })
+  emailDeliveryUpdatedAt: Date | null;
 
   @CreateDateColumn()
   createdAt: Date;

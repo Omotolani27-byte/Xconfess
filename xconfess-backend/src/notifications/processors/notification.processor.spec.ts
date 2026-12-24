@@ -3,12 +3,17 @@ import { EmailNotificationService } from '../services/email-notification.service
 import { AppLogger } from '../../logger/logger.service';
 import { Queue, Job } from 'bullmq';
 import { CorrelationContext } from '../../common/correlation/correlation.context';
+import { NotificationDeliveryMetricsService } from '../../analytics/notification-delivery-metrics.service';
 
 describe('NotificationProcessor', () => {
   let processor: NotificationProcessor;
   let emailNotificationService: { sendEmail: jest.Mock };
   let dlqQueue: { add: jest.Mock };
-  let appLogger: { incrementCounter: jest.Mock; observeTimer: jest.Mock };
+  let appLogger: {
+    incrementCounter: jest.Mock;
+    observeTimer: jest.Mock;
+    error: jest.Mock;
+  };
 
   beforeEach(() => {
     emailNotificationService = {
@@ -22,12 +27,15 @@ describe('NotificationProcessor', () => {
     appLogger = {
       incrementCounter: jest.fn(),
       observeTimer: jest.fn(),
+      error: jest.fn(),
     };
+    deliveryMetrics = { recordOutcome: jest.fn().mockResolvedValue(undefined) };
 
     processor = new NotificationProcessor(
       emailNotificationService as unknown as EmailNotificationService,
       dlqQueue as unknown as Queue<NotificationJobData>,
       appLogger as unknown as AppLogger,
+      deliveryMetrics as unknown as NotificationDeliveryMetricsService,
     );
   });
 
@@ -42,6 +50,7 @@ describe('NotificationProcessor', () => {
 
     await expect(processor.process(job)).resolves.not.toThrow();
     expect(emailNotificationService.sendEmail).toHaveBeenCalledWith(job.data);
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('sent');
   });
 
   it('binds a persisted correlation ID while processing a queued job', async () => {
@@ -122,6 +131,7 @@ describe('NotificationProcessor', () => {
       expect.objectContaining({ queue: NOTIFICATION_QUEUE, jobName: job.name, attempt: job.attemptsMade }),
     );
     expect(dlqQueue.add).not.toHaveBeenCalled();
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('retried');
   });
 
   it('should move exhausted failed jobs to the dead-letter queue and count failures', async () => {
@@ -135,6 +145,7 @@ describe('NotificationProcessor', () => {
 
     await processor.onFailed(job, new Error('terminal failure'));
 
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('failed');
     expect(appLogger.incrementCounter).toHaveBeenCalledWith(
       'notification_queue_failure_total',
       1,
@@ -153,6 +164,42 @@ describe('NotificationProcessor', () => {
       }),
       expect.objectContaining({ removeOnComplete: false, removeOnFail: false }),
     );
+  });
+
+  it('still dead-letters an exhausted job when receipt persistence fails', async () => {
+    const notificationRepository = {
+      update: jest.fn().mockRejectedValue(new Error('database unavailable')),
+    };
+    processor = new NotificationProcessor(
+      emailNotificationService as unknown as EmailNotificationService,
+      dlqQueue as unknown as Queue<NotificationJobData>,
+      appLogger as unknown as AppLogger,
+      notificationRepository as never,
+    );
+    const job = {
+      name: 'send-notification',
+      id: 'job-receipt-failure',
+      attemptsMade: 3,
+      data: {
+        userId: 'user-3',
+        notificationId: 'notification-1',
+        type: 'test',
+        title: 'Title',
+        message: 'Message',
+      },
+      opts: { attempts: 3 },
+    } as unknown as Job<NotificationJobData>;
+
+    await expect(
+      processor.onFailed(job, new Error('terminal failure')),
+    ).resolves.toBeUndefined();
+
+    expect(notificationRepository.update).toHaveBeenCalledWith(
+      { id: 'notification-1', userId: 'user-3' },
+      expect.objectContaining({ emailDeliveryStatus: 'failed' }),
+    );
+    expect(appLogger.error).toHaveBeenCalled();
+    expect(dlqQueue.add).toHaveBeenCalledTimes(1);
   });
 
   // ── Backpressure / retry behavior (issue #1815) ─────────────────────────

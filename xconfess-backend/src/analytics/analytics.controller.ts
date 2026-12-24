@@ -11,12 +11,19 @@ import {
 import { AnalyticsService } from './analytics.service';
 import { ApiTags, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CapabilityGuard } from '../auth/capabilities/capability.guard';
+import { RequireCapability } from '../auth/capabilities/require-capability.decorator';
+import { CAPABILITY_VIEW_ANALYTICS } from '../auth/capabilities/capability.constants';
+import { NotificationDeliveryMetricsService } from './notification-delivery-metrics.service';
 
 @ApiTags('analytics')
 @Controller('analytics')
 @UseGuards(JwtAuthGuard) // Protect analytics endpoints
 export class AnalyticsController {
-  constructor(private readonly analyticsService: AnalyticsService) {}
+  constructor(
+    private readonly analyticsService: AnalyticsService,
+    private readonly notificationDeliveryMetrics: NotificationDeliveryMetricsService,
+  ) {}
 
   private normalizeDays(days: number = 7): number {
     return [7, 30].includes(days) ? days : 7;
@@ -231,5 +238,32 @@ export class AnalyticsController {
     return this.analyticsService.getConfessionGrowthComparison(
       this.normalizeDays(days),
     );
+  }
+
+  @Get('notifications/delivery')
+  @UseGuards(CapabilityGuard)
+  @RequireCapability(CAPABILITY_VIEW_ANALYTICS)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get privacy-suppressed daily notification delivery trends',
+  })
+  @ApiQuery({
+    name: 'days',
+    required: false,
+    type: Number,
+    minimum: 1,
+    maximum: 90,
+    description: 'UTC daily buckets to return (1 through 90; default 30)',
+    example: 30,
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Aggregate delivery outcomes only; low-volume buckets and outcome counts are suppressed.',
+  })
+  async getNotificationDeliveryTrends(
+    @Query('days', new ParseIntPipe({ optional: true })) days = 30,
+  ) {
+    return this.notificationDeliveryMetrics.getDailyTrends(days);
   }
 }

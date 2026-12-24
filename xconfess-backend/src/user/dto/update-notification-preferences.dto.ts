@@ -18,6 +18,10 @@ export class UpdateNotificationPreferencesDto {
   // Category preferences (category → { inApp, email, push })
   @IsOptional()
   @IsObject()
+  messages?: NotificationChannelPreferences;
+
+  @IsOptional()
+  @IsObject()
   reactions?: NotificationChannelPreferences;
 
   @IsOptional()
@@ -72,13 +76,11 @@ export class UpdateNotificationPreferencesDto {
 
   @IsOptional()
   @IsObject()
-  topicPreferences?: Record<
-    string,
-    { muted?: boolean; priority?: boolean }
-  >;
+  topicPreferences?: Record<string, { muted?: boolean; priority?: boolean }>;
 }
 
 export class NotificationPreferencesResponse {
+  messages: NotificationChannelPreferences;
   reactions: NotificationChannelPreferences;
   comments: NotificationChannelPreferences;
   mentions: NotificationChannelPreferences;
@@ -89,8 +91,5 @@ export class NotificationPreferencesResponse {
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
   timezone: string | null;
-  topicPreferences: Record<
-    string,
-    { muted?: boolean; priority?: boolean }
-  >;
+  topicPreferences: Record<string, { muted?: boolean; priority?: boolean }>;
 }

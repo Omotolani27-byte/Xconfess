@@ -1,5 +1,3 @@
-"use client";
-
 import { Notification } from "@/app/types/notifications";
 import { Trash2, Check } from "lucide-react";
 import Link from "next/link";
@@ -27,6 +25,13 @@ export function NotificationItem({
                     {notification.title}
                 </p>
                 <p className="text-xs text-gray-600">{notification.message}</p>
+                {notification.emailDeliveryStatus && (
+                    <p className="mt-1 text-xs text-gray-500" aria-label="Email delivery status">
+                        Email: {notification.emailDeliveryStatus === "failed"
+                            ? "permanently failed"
+                            : notification.emailDeliveryStatus}
+                    </p>
+                )}
                 {confessionId && (
                     <Link
                         href={`/confessions/${confessionId}`}

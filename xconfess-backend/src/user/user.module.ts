@@ -15,6 +15,7 @@ import { FeatureFlagsModule } from '../feature-flags/feature-flags.module';
 import { DataExportModule } from '../data-export/data-export.module';
 import { RegistrationRetentionService } from './registration-retention.service';
 import { AuditLogModule } from '../audit-log/audit-log.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { AuditLogModule } from '../audit-log/audit-log.module';
     forwardRef(() => ConfessionModule),
     DataExportModule,
     AuditLogModule,
+    NotificationsModule,
   ],
   providers: [UserService, AnonymousUserService, RegistrationRetentionService],
   controllers: [UserPublicController, UserController],

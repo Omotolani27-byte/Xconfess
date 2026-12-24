@@ -68,6 +68,57 @@ Notification rows use a nullable `sourceKey` generated from
 index on non-null source keys, and the service returns the existing notification
 when a duplicate source event is replayed.
 
+## Preference Preview and Quiet Hours
+
+`POST /api/users/notification-preferences/preview` evaluates the authenticated
+user's saved settings merged with the submitted draft. The request requires an
+explicit ISO-8601 `previewAt`, so the same input produces the same result. The
+response lists representative notification types, configured topic overrides,
+effective in-app/email/push outcomes, and validation issues. Preview does not
+save preferences, create notifications, or enqueue work. It never accepts a
+user ID and never returns channel addresses.
+
+Quiet-hour boundaries use the stored IANA timezone and are evaluated against
+the actual instant, not the backend host timezone. A boundary in a spring
+forward gap moves to the first valid local minute after the gap. If a boundary
+occurs twice during a fall back transition, the earlier instant is selected.
+Quiet-hour checks do not create delayed or recurring queue jobs: current
+preferences are checked at delivery time, and changing a timezone therefore
+does not create duplicate scheduled jobs or a catch-up burst.
+
+Enabled quiet hours require valid, different local start/end times and a valid
+IANA timezone. A priority topic may bypass quiet hours, but cannot bypass email
+verification; a muted topic remains suppressed.
+
+## Verified Channels
+
+Email destinations must be verified before delivery can be enabled. The
+authenticated verification request creates a single-use challenge that expires
+after 15 minutes. Only a hash of the challenge token is stored; the destination
+is encrypted until confirmation. Confirmation and activation of that address
+are committed together. Replayed, expired, or invalid tokens do not change the
+previous destination or delivery preferences. Email preference updates reject
+activation while the destination is unverified.
+
+Push delivery is not currently configured. The API rejects enabling push
+without a verified device endpoint, and the preview identifies that combination
+instead of treating it as deliverable.
+
+## Owner-Scoped Delivery Receipts
+
+`GET /api/notifications/:id/delivery-status` returns only the authenticated
+owner's email receipt:
+
+```json
+{ "state": "queued", "updatedAt": "2026-12-22T12:00:00.000Z" }
+```
+
+Stable states are `queued`, `delivered`, `failed` (retries exhausted),
+`suppressed` (a current preference prevented delivery), and `not_requested`.
+Provider credentials, raw provider responses, and destination addresses are
+never included. Receipt fields live on the notification row and have the same
+retention as that row; there is no independent receipt retention period.
+
 ## Reconnect Sync
 
 The notification gateway joins authenticated clients to `user:<id>` only. On
@@ -85,49 +136,27 @@ Failed async jobs are visible through the existing admin DLQ endpoints:
 Outbox rows now distinguish `PENDING`, `PROCESSING`, `COMPLETED`, `SKIPPED`,
 and `FAILED`.
 
-## Notification history retention
+## Aggregate delivery trends
 
-The user endpoint `DELETE /notifications/history` clears at most one bounded
-batch of the authenticated user's old **activity** notifications. Activity
-includes new-message, message-batch, mention, and comment-reply notifications.
-System notifications are protected and are never selected. Audit events are
-stored separately and this endpoint does not access or delete them.
+Operators with the `VIEW_ANALYTICS` capability can read
+`GET /analytics/notifications/delivery?days=30`. The optional `days` value must
+be an integer from 1 through 90; results are daily UTC buckets and contain no
+message content, email addresses, account identifiers, or per-account history.
 
-`retentionDays` accepts `0`, `30`, `90`, `180`, or `365`; omission defaults to
-90 days. `0` clears all eligible history. `limit` accepts 1–100 and defaults
-to 50. The response includes `removedCount`, a fresh owner-scoped `unreadCount`,
-and `hasMore` so clients can repeat the request until the bounded cleanup is
-complete. Repeating a completed batch is safe and removes zero additional
-rows. A delete is restricted by authenticated `userId`, selected IDs, activity
-type, and age cutoff.
+The endpoint reads only the aggregate counter table. Delivery enqueue,
+successful send, intentional skip, retry, and terminal enqueue/worker failures
+increment daily outcome counters; raw notification payloads are not retained
+for this report. Buckets with fewer than five outcome events are fully
+suppressed, and individual outcome counts below five are returned as `null`.
+The response contains at most 90 buckets.
 
-## Effective delivery preferences
+## Notification copy and locales
 
-`GET /notifications/preferences/effective` returns saved settings and their
-effective channel state. `PUT` accepts the same editable preference fields and
-returns the server-confirmed saved state. Channel values report `enabled`,
-`disabled`, or `unverified`; email requires current email preference, a
-configured address, and a verified account. Push is reported as unverified
-until a push delivery provider is configured. The settings page keeps its
-summary based on the last server response, not unsaved local edits.
-
-## Operator retry safety
-
-The admin DLQ retry endpoint is restricted to authenticated administrators.
-Retries use a stable replay job ID, validate the notification event shape,
-reject permanent delivery failures, and re-check current consent, email
-verification, topic mute, channel preference, and delivery state before
-enqueueing. Repeated operator requests are deduplicated against both recorded
-replay state and the main queue. A retry that is no longer permitted remains
-in the DLQ. Audit records include outcomes and operation metadata only; they
-omit notification content, recipient address, and raw failure text.
-
-Notification events are versioned in synthetic fixtures under
-`xconfess-backend/test/fixtures/notifications/events/` and
-`xconfess-frontend/tests/fixtures/notifications/events/`. Producers may add
-optional fields without a version bump. Removing or changing a required field
-requires a new fixture version and a transition in which consumers support
-both versions before the old shape is retired. Backend consumers retain
-support for v0 `{ userId, notificationId }` jobs by resolving the notification
-only when both identifiers match the caller's owned row; new jobs use the
-complete v1 event shape.
+Email notification templates are keyed by the notification enum and the
+outbox-delivered notification event types in
+`xconfess-backend/src/notifications/notification-copy.ts`. Each supported
+locale has a complete catalog under `xconfess-backend/src/notifications/copy/locales/`.
+The backend test command runs `scripts/check-notification-copy.js`, which
+fails for missing/empty translations, missing dispatched event templates, or
+interpolation-variable drift from English. Template interpolation is escaped
+for HTML, and message bodies are deliberately not template variables.

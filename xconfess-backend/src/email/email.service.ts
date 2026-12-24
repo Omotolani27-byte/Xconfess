@@ -887,7 +887,6 @@ export class EmailService implements OnModuleInit {
           auth: { user: account.user, pass: account.pass },
         }),
       };
-
       this.logger.log(
         'Ethereal test account ready. Preview at https://ethereal.email',
       );
@@ -1371,6 +1370,19 @@ export class EmailService implements OnModuleInit {
       `<h2>Hello ${username},</h2><p>Confirm your email address to activate your account.</p><p><a href="${verificationUrl}">Verify email address</a></p><p>This link expires in ${ttlHours} hours. If you did not create an account, you can ignore this message.</p>`,
       `Hello ${username},\n\nVerify your email address to activate your XConfess account:\n${verificationUrl}\n\nThis link expires in ${ttlHours} hours. If you did not create an account, you can ignore this message.`,
       'email_registration_verification',
+    );
+  }
+
+  async sendNotificationEmailVerification(
+    email: string,
+    token: string,
+  ): Promise<void> {
+    await this.sendEmail(
+      email,
+      'Verify your notification email',
+      `<p>Use this verification code to enable notification delivery:</p><p>${token}</p>`,
+      `Use this verification code to enable notification delivery: ${token}`,
+      'notification_email_verification',
     );
   }
 

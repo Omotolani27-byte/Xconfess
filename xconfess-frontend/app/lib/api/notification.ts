@@ -8,6 +8,11 @@ import {
   parsePaginatedNotifications,
 } from "@/app/types/notifications";
 
+export interface NotificationDeliveryReceipt {
+  state: "queued" | "delivered" | "failed" | "suppressed" | "not_requested";
+  updatedAt: string | null;
+}
+
 class NotificationAPIClient {
   async getNotifications(filter?: NotificationFilter): Promise<PaginatedNotifications> {
     const params = new URLSearchParams();
@@ -21,16 +26,12 @@ class NotificationAPIClient {
     return parsePaginatedNotifications(response.data);
   }
 
-  async markAsRead(notificationId: string): Promise<void> {
-    await apiClient.patch(`/notifications/${notificationId}/read`);
+  async markAsRead(id: string): Promise<void> {
+    await apiClient.patch(`/notifications/${id}/read`);
   }
 
   async markAllAsRead(): Promise<void> {
     await apiClient.patch("/notifications/read-all");
-  }
-
-  async deleteNotification(notificationId: string): Promise<void> {
-    await apiClient.delete(`/notifications/${notificationId}`);
   }
 
   async getPreferences(): Promise<NotificationPreferences> {
@@ -42,6 +43,13 @@ class NotificationAPIClient {
     const response = await apiClient.put<NotificationPreferences>("/notifications/preferences", preferences);
     return response.data;
   }
+
+  async getDeliveryStatus(notificationId: string): Promise<NotificationDeliveryReceipt> {
+    const response = await apiClient.get<NotificationDeliveryReceipt>(
+      `/notifications/${encodeURIComponent(notificationId)}/delivery-status`,
+    );
+    return response.data;
+  }
 }
 
-export const notificationApi = new NotificationAPIClient();
+export const notificationAPI = new NotificationAPIClient();

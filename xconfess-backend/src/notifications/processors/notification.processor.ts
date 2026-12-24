@@ -1,23 +1,36 @@
-import { Processor, OnWorkerEvent, InjectQueue, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import {
+  Processor,
+  OnWorkerEvent,
+  InjectQueue,
+  WorkerHost,
+} from '@nestjs/bullmq';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Logger, Optional } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
-import { CorrelationContext } from '../../common/correlation/correlation.context';
+import { Repository } from 'typeorm';
 import { EmailNotificationService } from '../services/email-notification.service';
-import { NotificationType } from '../entities/notification.entity';
+import {
+  Notification,
+  NotificationDeliveryStatus,
+  NotificationType,
+} from '../entities/notification.entity';
 import { AppLogger } from '../../logger/logger.service';
 import { QUEUE_WORKER_CONCURRENCY } from '../../config/queue-concurrency.config';
-import { parseNotificationJobData } from '../notification-event-contract';
+import { CorrelationContext } from '../../common/correlation/correlation.context';
 
 export const NOTIFICATION_QUEUE = 'notifications';
 export const NOTIFICATION_DLQ = 'notifications-dlq';
 
 export interface NotificationJobData {
   userId: string;
+  notificationId?: string;
   type: string; // Unified with NotificationType or string
+  locale?: NotificationCopyLocale;
   title: string;
   message: string;
   notificationId?: string;
   metadata?: any;
+  conversationPriority?: boolean;
   correlationId?: string;
   _meta?: {
     originalJobId: string | undefined;
@@ -68,12 +81,25 @@ export class NotificationProcessor extends WorkerHost {
     @InjectQueue(NOTIFICATION_DLQ)
     private readonly dlq: Queue<NotificationJobData>,
     private readonly appLogger: AppLogger,
+    @Optional()
+    @InjectRepository(Notification)
+    private readonly notificationRepository?: Repository<Notification>,
   ) {
     super();
   }
 
   // ------------------------------------------------------------------ process
   async process(job: Job<NotificationJobData>): Promise<void> {
+    const correlationId =
+      job.data.correlationId ?? CorrelationContext.getOrGenerateRequestId();
+    return CorrelationContext.run(correlationId, () =>
+      this.processNotificationJob(job),
+    );
+  }
+
+  private async processNotificationJob(
+    job: Job<NotificationJobData>,
+  ): Promise<void> {
     if (job.name !== 'send-notification') {
       throw new Error(`Unsupported notification job name: ${job.name}`);
     }
@@ -116,18 +142,21 @@ export class NotificationProcessor extends WorkerHost {
       );
     }
 
-    const startedAt = Date.now();
-    await this.emailNotificationService.sendEmail(
-      parseNotificationJobData(job.data),
-    );
-    this.appLogger.observeTimer(
-      'notification_queue_processing_duration_ms',
-      Date.now() - startedAt,
-      {
-        queue: NOTIFICATION_QUEUE,
-        jobName: job.name,
-      },
-    );
+    const correlationId =
+      job.data.correlationId ?? CorrelationContext.getOrGenerateRequestId();
+    await CorrelationContext.run(correlationId, async () => {
+      const startedAt = Date.now();
+      await this.emailNotificationService.sendEmail(job.data);
+      await this.recordDeliveryOutcome('sent');
+      this.appLogger.observeTimer(
+        'notification_queue_processing_duration_ms',
+        Date.now() - startedAt,
+        {
+          queue: NOTIFICATION_QUEUE,
+          jobName: job.name,
+        },
+      );
+    });
   }
 
   // --------------------------------------------------------------- on:failed
@@ -153,7 +182,6 @@ export class NotificationProcessor extends WorkerHost {
     job: Job<NotificationJobData>,
     error: Error,
   ): Promise<void> {
-
     const maxAttempts = (job.opts as any)?.attempts ?? 1;
 
     this.logger.warn(
@@ -161,6 +189,7 @@ export class NotificationProcessor extends WorkerHost {
     );
 
     const isExhausted = job.attemptsMade >= maxAttempts;
+    await this.recordDeliveryOutcome(isExhausted ? 'failed' : 'retried');
 
     if (!isExhausted) {
       this.appLogger.incrementCounter('notification_queue_retry_total', 1, {
@@ -169,6 +198,25 @@ export class NotificationProcessor extends WorkerHost {
         attempt: job.attemptsMade,
       });
     } else {
+      if (job.data.notificationId && this.notificationRepository) {
+        try {
+          await this.notificationRepository.update(
+            { id: job.data.notificationId, userId: job.data.userId },
+            {
+              emailDeliveryStatus: NotificationDeliveryStatus.FAILED,
+              emailDeliveryUpdatedAt: new Date(),
+            },
+          );
+        } catch (statusError) {
+          this.appLogger.error(
+            `Failed to persist terminal notification status for ${job.data.notificationId}`,
+            statusError instanceof Error
+              ? statusError.stack
+              : String(statusError),
+            'NotificationProcessor',
+          );
+        }
+      }
       this.appLogger.incrementCounter('notification_queue_failure_total', 1, {
         queue: NOTIFICATION_QUEUE,
         jobName: job.name,
@@ -199,6 +247,19 @@ export class NotificationProcessor extends WorkerHost {
           removeOnComplete: false,
           removeOnFail: false,
         },
+      );
+    }
+  }
+
+  private async recordDeliveryOutcome(
+    outcome: 'sent' | 'retried' | 'failed',
+  ): Promise<void> {
+    try {
+      await this.deliveryMetrics.recordOutcome(outcome);
+    } catch (metricError) {
+      this.logger.error(
+        `Failed to persist notification delivery aggregate (${outcome})`,
+        metricError instanceof Error ? metricError.stack : undefined,
       );
     }
   }

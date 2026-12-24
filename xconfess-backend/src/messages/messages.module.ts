@@ -15,6 +15,7 @@ import { AnonymousUser } from '../user/entities/anonymous-user.entity';
 import { UserModule } from '../user/user.module';
 import { OutboxEvent } from '../common/entities/outbox-event.entity';
 import { MessageRepository } from './repository/message.repository';
+import { ConversationNotificationPreference } from '../notifications/entities/conversation-notification-preference.entity';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { MessageRepository } from './repository/message.repository';
       UserAnonymousUser,
       AnonymousUser,
       OutboxEvent,
+      ConversationNotificationPreference,
       QuestionSession,
       QuestionSubmission,
     ]),

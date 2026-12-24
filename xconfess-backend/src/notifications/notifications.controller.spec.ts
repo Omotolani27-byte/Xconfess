@@ -4,7 +4,7 @@ jest.mock('./gateways/notification.gateway', () => ({
 }));
 import { NotificationController } from './notifications.controller';
 import { NotificationService } from './services/notification.service';
-import { NotificationGateway } from './gateways/notification.gateway';
+import { NotificationChannelVerificationService } from './services/notification-channel-verification.service';
 
 describe('NotificationsController', () => {
   let controller: NotificationController;
@@ -38,6 +38,10 @@ describe('NotificationsController', () => {
         {
           provide: NotificationGateway,
           useValue: notificationGateway,
+        },
+        {
+          provide: NotificationChannelVerificationService,
+          useValue: {},
         },
       ],
     }).compile();

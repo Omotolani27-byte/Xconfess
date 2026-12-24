@@ -260,6 +260,44 @@ partial moderation state is committed.
 }
 ```
 
+### 16) Notification policy preview and delivery verification
+
+Authenticated users can preview an unsaved notification policy. Supply an
+explicit instant to make the evaluation reproducible:
+
+```http
+POST /api/users/notification-preferences/preview
+```
+
+```json
+{
+  "previewAt": "2026-12-23T04:00:00.000Z",
+  "preferences": {
+    "enableQuietHours": true,
+    "quietHoursStart": "22:00",
+    "quietHoursEnd": "08:00",
+    "timezone": "America/New_York",
+    "system": { "inApp": true, "email": false, "push": false }
+  }
+}
+```
+
+The response includes `valid`, explicit `issues`, and effective channel
+decisions for representative event types. This endpoint is read-only and never
+enqueues notifications.
+
+Email verification uses the following owner-scoped endpoints:
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/api/notifications/preferences/email-verification` | Request a 15-minute single-use verification code |
+| POST | `/api/notifications/preferences/email-verification/confirm` | Verify the destination and activate it atomically |
+
+An owner-scoped email delivery receipt is available at
+`GET /api/notifications/:id/delivery-status`. It returns a stable state and
+timestamp only, never provider response details or destination addresses.
+Receipt retention matches the notification row's retention.
+
 ## Health endpoints
 
 Three health routes are active:

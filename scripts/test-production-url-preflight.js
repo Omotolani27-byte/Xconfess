@@ -7,7 +7,7 @@ const PRODUCTION_MARKERS = ['prod', 'production', 'mainnet', 'render.com', 'verc
 function hostnameFrom(value) {
   try {
     const parsed = new URL(value.includes('://') ? value : `https://${value}`);
-    return parsed.hostname.toLowerLowerCase();
+    return parsed.hostname.toLowerCase();
   } catch {
     return String(value).trim().toLowerCase();
   }

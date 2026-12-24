@@ -35,6 +35,7 @@ describe('Background Jobs Disabled Behavior', () => {
               svc.notificationRepository = {};
               svc.preferenceRepository = {};
               svc.userRepository = {};
+              svc.conversationPreferenceRepository = {};
               return svc;
             },
           },

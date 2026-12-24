@@ -53,6 +53,9 @@ export class NotificationPreference {
   @Column({ type: 'varchar', nullable: true })
   emailAddress: string;
 
+  @Column({ name: 'email_address_verified', default: false })
+  emailAddressVerified: boolean;
+
   // Batching settings
   @Column({ default: 5 })
   batchWindowMinutes: number; // Group notifications within this window

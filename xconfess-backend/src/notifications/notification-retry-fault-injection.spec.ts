@@ -38,6 +38,7 @@ import { NotificationService } from './services/notification.service';
 import { OutboxStatus } from '../common/entities/outbox-event.entity';
 import { Queue, Job } from 'bullmq';
 import { Repository } from 'typeorm';
+import { NotificationDeliveryMetricsService } from '../analytics/notification-delivery-metrics.service';
 
 // ── Factory helpers ──────────────────────────────────────────────────────────
 
@@ -108,6 +109,7 @@ describe('NotificationProcessor — failure injection (#115)', () => {
       emailService as unknown as EmailNotificationService,
       dlqQueue as unknown as Queue<NotificationJobData>,
       appLogger as unknown as AppLogger,
+      { recordOutcome: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationDeliveryMetricsService,
     );
   });
 

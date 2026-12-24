@@ -6,6 +6,7 @@ import {
 import { EmailNotificationService } from '../services/email-notification.service';
 import { AppLogger } from '../../logger/logger.service';
 import type { Job, Queue } from 'bullmq';
+import { NotificationDeliveryMetricsService } from '../../analytics/notification-delivery-metrics.service';
 
 describe('NotificationProcessor queue delay metrics', () => {
   let processor: NotificationProcessor;
@@ -22,6 +23,7 @@ describe('NotificationProcessor queue delay metrics', () => {
       } as unknown as EmailNotificationService,
       { add: jest.fn() } as unknown as Queue<NotificationJobData>,
       appLogger as unknown as AppLogger,
+      { recordOutcome: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationDeliveryMetricsService,
     );
   });
 

@@ -6,6 +6,17 @@ import {
   Transaction,
   FeeBumpTransaction,
 } from '@stellar/stellar-sdk';
+import {
+  StellarCallError,
+  StellarCallMetrics,
+  StellarCallOperation,
+  classifyStellarFailure,
+  loadStellarCallPolicy,
+  normalizeAttemptBucket,
+  resolveStellarCallPolicy,
+  StellarCallPolicy,
+  withStellarTimeout,
+} from './stellar-call-policy';
 
 /**
  * Health status of a single RPC endpoint.
@@ -133,6 +144,8 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
   private readonly defaultMaxAttempts: number;
   private readonly baseDelayMs: number;
   private readonly maxDelayMs: number;
+  private readonly callPolicy: StellarCallPolicy;
+  private readonly callMetrics = new StellarCallMetrics();
 
   /**
    * In-memory record of submitted transactions by idempotency key.
@@ -171,8 +184,18 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
       'STELLAR_RPC_MAX_ATTEMPTS',
       Math.max(urls.length, 1),
     );
-    this.baseDelayMs = this.readInt('STELLAR_RPC_BASE_DELAY_MS', 100);
-    this.maxDelayMs = this.readInt('STELLAR_RPC_MAX_DELAY_MS', 2000);
+    this.callPolicy = loadStellarCallPolicy((key) => {
+      const value = this.config.get<string | number>(key);
+      return value === undefined || value === null ? undefined : String(value);
+    });
+    this.baseDelayMs = this.readInt(
+      'STELLAR_RPC_BASE_DELAY_MS',
+      this.callPolicy.baseDelayMs || 100,
+    );
+    this.maxDelayMs = this.readInt(
+      'STELLAR_RPC_MAX_DELAY_MS',
+      this.callPolicy.maxDelayMs,
+    );
 
     for (const url of urls) {
       this.endpoints.push({
@@ -200,6 +223,13 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
    */
   getHealthSnapshot(): ReadonlyArray<Readonly<EndpointState>> {
     return this.endpoints.map((e) => ({ ...e }));
+  }
+
+  /**
+   * Bounded-label metrics for RPC calls (no raw URLs or error messages).
+   */
+  getCallMetricsSnapshot() {
+    return this.callMetrics.getSnapshot();
   }
 
   /**
@@ -338,12 +368,23 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
       );
     }
 
+    const policy = resolveStellarCallPolicy({
+      ...this.callPolicy,
+      maxAttempts:
+        options.maxAttempts ??
+        Math.min(this.defaultMaxAttempts, this.callPolicy.maxAttempts),
+      baseDelayMs: options.baseDelayMs ?? this.baseDelayMs,
+      maxDelayMs: options.maxDelayMs ?? this.maxDelayMs,
+    });
     const maxAttempts = Math.min(
-      options.maxAttempts ?? this.defaultMaxAttempts,
-      this.endpoints.length * 2, // bounded: never more than 2x endpoints
+      policy.maxAttempts,
+      Math.max(1, this.endpoints.length * 2), // bounded: never more than 2x endpoints
     );
-    const baseDelay = options.baseDelayMs ?? this.baseDelayMs;
-    const maxDelay = options.maxDelayMs ?? this.maxDelayMs;
+    const baseDelay = policy.baseDelayMs;
+    const maxDelay = policy.maxDelayMs;
+    const metricOperation: StellarCallOperation =
+      options.kind === 'submit' ? 'submit' : 'read';
+    const allowSubmitRetry = policy.submitRetryEnabled;
 
     let lastError: unknown;
     let attempts = 0;
@@ -372,13 +413,70 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
       attempts++;
       const server = this.createServer(endpoint.url);
 
+      const attemptBucket = normalizeAttemptBucket(attempts);
       try {
-        const result = await operation(server, endpoint.url);
+        const result = await withStellarTimeout(
+          () => operation(server, endpoint.url),
+          policy.timeoutMs,
+          undefined,
+          attempts,
+        );
         this.recordSuccess(endpoint);
+        this.callMetrics.record({
+          network: policy.network,
+          operation: metricOperation,
+          outcome: 'success',
+          reason: 'none',
+          attempt: attemptBucket,
+        });
         return result;
       } catch (err) {
         lastError = err;
         this.recordFailure(endpoint, err);
+
+        const classification = classifyStellarFailure(err);
+        const failureOutcome =
+          classification.category === 'transient'
+            ? 'transient_failure'
+            : classification.category === 'network_mismatch'
+              ? 'network_mismatch'
+              : classification.category === 'cancelled'
+                ? 'cancelled'
+                : 'permanent_failure';
+        this.callMetrics.record({
+          network: policy.network,
+          operation: metricOperation,
+          outcome: failureOutcome,
+          reason: classification.reason,
+          attempt: attemptBucket,
+        });
+
+        // Permanent failures, network mismatches and cancellations must not
+        // fail over or retry automatically; surface the sanitized diagnostic.
+        if (classification.category !== 'transient') {
+          throw err instanceof StellarCallError
+            ? err
+            : new StellarCallError({
+                code:
+                  classification.category === 'network_mismatch'
+                    ? 'STELLAR_NETWORK_MISMATCH'
+                    : classification.category === 'cancelled'
+                      ? 'STELLAR_CANCELLED'
+                      : 'STELLAR_PERMANENT_FAILURE',
+                reason: classification.reason,
+                message:
+                  err instanceof Error ? err.message : String(err),
+                diagnostic:
+                  classification.category === 'network_mismatch'
+                    ? 'Check STELLAR_NETWORK, STELLAR_HORIZON_URL and STELLAR_SOROBAN_RPC_URL(S); all endpoints must use the same network.'
+                    : classification.category === 'cancelled'
+                      ? 'Stellar RPC call was cancelled by the caller.'
+                      : 'Stellar RPC call failed permanently. Check transaction result codes, parameters and configured network before retrying.',
+                retryable: false,
+                attempts,
+                statusCode: classification.statusCode,
+              });
+        }
 
         // For submits, if the error indicates the transaction may have been
         // accepted (e.g., timeout after send), check status before retrying.
@@ -386,6 +484,22 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
           const cached = this.submittedByKey.get(options.idempotencyKey);
           if (cached?.accepted) {
             return { accepted: true, hash: cached.hash } as unknown as T;
+          }
+          // Ambiguous submit: do not fail over unless explicitly enabled.
+          if (!allowSubmitRetry || attempts >= maxAttempts) {
+            throw new StellarCallError({
+              code:
+                classification.reason === 'timeout'
+                  ? 'STELLAR_TIMEOUT'
+                  : 'STELLAR_TRANSIENT_FAILURE',
+              reason: classification.reason,
+              message: `Stellar RPC submit outcome is ambiguous after ${attempts} attempt(s); not retrying automatically to avoid duplicate submission`,
+              diagnostic:
+                'Reconcile the transaction hash before retrying. Automatic submit retry is disabled by default.',
+              retryable: true,
+              attempts,
+              statusCode: classification.statusCode,
+            });
           }
         }
 
@@ -399,6 +513,13 @@ export class RpcEndpointPoolService implements OnModuleDestroy {
             err instanceof Error ? err.message : String(err)
           }. Retrying in ${delay}ms.`,
         );
+        this.callMetrics.record({
+          network: policy.network,
+          operation: metricOperation,
+          outcome: 'retry',
+          reason: classification.reason,
+          attempt: attemptBucket,
+        });
         await this.sleep(delay);
       }
     }

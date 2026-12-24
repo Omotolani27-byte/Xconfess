@@ -257,6 +257,14 @@ export const envValidationSchema = Joi.object({
   STELLAR_RPC_COOLDOWN_MS: Joi.number().min(100).default(30000),
   // Per-request timeout applied to each RPC call before the endpoint is marked unhealthy.
   STELLAR_RPC_REQUEST_TIMEOUT_MS: Joi.number().min(100).default(10000),
+  // Bounded timeout/retry policy for Horizon and Soroban RPC calls.
+  STELLAR_CALL_TIMEOUT_MS: Joi.number().integer().min(100).max(120000).default(10000),
+  STELLAR_CALL_MAX_ATTEMPTS: Joi.number().integer().min(1).max(5).default(3),
+  STELLAR_CALL_RETRY_BASE_DELAY_MS: Joi.number().integer().min(0).max(60000).default(250),
+  STELLAR_CALL_RETRY_MAX_DELAY_MS: Joi.number().integer().min(0).max(60000).default(2000),
+  STELLAR_CALL_SUBMIT_RETRY_ENABLED: Joi.string()
+    .valid('true', 'false')
+    .default('false'),
   // Consecutive failures required before an endpoint is taken out of rotation.
   STELLAR_RPC_FAILURE_THRESHOLD: Joi.number().min(1).default(3),
   // Consecutive successes required before a recovering endpoint is trusted again.

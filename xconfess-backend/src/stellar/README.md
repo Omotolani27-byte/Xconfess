@@ -94,6 +94,38 @@ npm run test
 npm run test:e2e
 ```
 
+## Timeout and Retry Policy
+
+All Horizon and Soroban RPC calls use the bounded policy in
+`stellar-call-policy.ts`. Testnet is the safe default when `STELLAR_NETWORK`
+is missing or unrecognized.
+
+| Variable | Default | Bounds | Purpose |
+| --- | --- | --- | --- |
+| `STELLAR_CALL_TIMEOUT_MS` | `10000` | `100`-`120000` | Per-attempt call timeout. Falls back to existing `STELLAR_RPC_TIMEOUT_MS`, `STELLAR_HORIZON_TIMEOUT_MS` or `STELLAR_RPC_REQUEST_TIMEOUT_MS`. |
+| `STELLAR_CALL_MAX_ATTEMPTS` | `3` | `1`-`5` | Total attempts including the first one. |
+| `STELLAR_CALL_RETRY_BASE_DELAY_MS` | `250` | `0`-`60000` | Base delay for exponential backoff. |
+| `STELLAR_CALL_RETRY_MAX_DELAY_MS` | `2000` | `0`-`60000` | Maximum backoff delay. |
+| `STELLAR_CALL_SUBMIT_RETRY_ENABLED` | `false` | `true`/`false` | Allow automatic submit retries. Keep `false` unless callers reconcile transaction hashes/idempotency first. |
+
+Behavior:
+- Transient failures (timeouts, HTTP `408`/`425`/`429`/`5xx`, network resets,
+  DNS failures, service-unavailable responses) retry for reads with bounded
+  exponential backoff.
+- Permanent failures (HTTP `4xx`, invalid/malformed transactions, bad auth or
+  sequence codes, paused contracts, unknown errors) fail immediately with an
+  actionable diagnostic.
+- Submits do not retry automatically by default to avoid duplicate submissions.
+  A transient submit failure is surfaced as retryable after reconciliation.
+- Network mismatches (`STELLAR_NETWORK` vs Horizon/RPC URLs or
+  `STELLAR_CONTRACT_NETWORK`) fail closed and are never retried.
+- Metrics use closed labels only: `network`, `operation`, `outcome`, `reason`
+  and bounded `attempt` (`1`, `2`, `3+`). Raw URLs and error text are never
+  metric labels.
+- Error messages and diagnostics are redacted for Stellar secret seeds,
+  signing material and PIN/password-like fields before logging or returning.
+  Never log or persist secret keys, seed phrases, PINs or signed envelopes.
+
 ## Environment Variables
 See `.env.example` for all required variables.
 

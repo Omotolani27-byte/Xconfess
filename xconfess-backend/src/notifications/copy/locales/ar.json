@@ -1,0 +1,101 @@
+{
+  "new_message": {
+    "subject": "رسالة جديدة على xConfess",
+    "heading": "رسالة جديدة",
+    "body": "تلقيت رسالة مجهولة جديدة.",
+    "action": "عرض الرسائل",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "message_batch": {
+    "subject": "{{count}} رسائل جديدة على xConfess",
+    "heading": "رسائل جديدة",
+    "body": "لديك {{count}} رسائل غير مقروءة.",
+    "action": "عرض الرسائل",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "system": {
+    "subject": "تحديث الحساب على xConfess",
+    "heading": "تحديث الحساب",
+    "body": "يوجد تحديث جديد لحسابك.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "mention": {
+    "subject": "تمت الإشارة إليك على xConfess",
+    "heading": "تمت الإشارة إليك",
+    "body": "أشار إليك شخص في محادثة.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "comment_reply": {
+    "subject": "رد جديد على xConfess",
+    "heading": "رد جديد",
+    "body": "ردّ شخص على تعليقك.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "message_notification": {
+    "subject": "رسالة جديدة على xConfess",
+    "heading": "رسالة جديدة",
+    "body": "تلقيت رسالة مجهولة جديدة.",
+    "action": "عرض الرسائل",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "reply_notification": {
+    "subject": "رد جديد على xConfess",
+    "heading": "رد جديد",
+    "body": "تلقيت ردًا على رسالتك.",
+    "action": "عرض الرسائل",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "comment_notification": {
+    "subject": "تعليق جديد على xConfess",
+    "heading": "تعليق جديد",
+    "body": "علّق شخص على اعتراف تتابعه.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "reaction_notification": {
+    "subject": "تفاعل جديد على xConfess",
+    "heading": "تفاعل جديد",
+    "body": "تفاعل شخص مع اعتراف تتابعه.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "reaction_update": {
+    "subject": "تحديث تفاعل على xConfess",
+    "heading": "تحديث تفاعل",
+    "body": "حدث تحديث لتفاعل على اعتراف تتابعه.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  },
+  "report_notification": {
+    "subject": "بلاغ إشراف على xConfess",
+    "heading": "بلاغ إشراف",
+    "body": "يوجد بلاغ جاهز للمراجعة.",
+    "action": "افتح xConfess",
+    "preferencePrompt": "أدِر",
+    "preferenceLink": "تفضيلات الإشعارات",
+    "footer": "xConfess — اعترافات مجهولة"
+  }
+}

@@ -23,3 +23,12 @@ test('explicit read-only override is logged and requires a reason', () => {
 test('environment scan finds inherited production endpoints', () => {
   assert.deepEqual(scanEnvironment({ API_URL: 'https://api.production.example.com' }).map((item) => item.key), ['API_URL']);
 });
+
+test('does not treat npm lifecycle script paths as production endpoints', () => {
+  assert.deepEqual(
+    scanEnvironment({
+      npm_lifecycle_script: 'node scripts/test-production-url-preflight.js',
+    }),
+    [],
+  );
+});

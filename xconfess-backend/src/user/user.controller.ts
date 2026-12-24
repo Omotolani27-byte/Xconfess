@@ -23,11 +23,46 @@ import {
 } from './dto/update-privacy-settings.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { StepUpGuard } from '../auth/guards/step-up.guard';
+import { NotificationService } from '../notifications/services/notification.service';
+import { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
+import { NotificationPolicyPreviewDto } from '../notifications/dto/notification.dto';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard)
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly notificationService: NotificationService,
+  ) {}
+
+  @Get('notification-preferences')
+  async getNotificationPreferences(@Req() request: any) {
+    return this.notificationService.getDeliveryPreferences(
+      String(request.user?.id ?? request.user?.sub),
+    );
+  }
+
+  @Patch('notification-preferences')
+  async updateNotificationPreferences(
+    @Body() dto: UpdateNotificationPreferencesDto,
+    @Req() request: any,
+  ) {
+    return this.notificationService.updateDeliveryPreferences(
+      String(request.user?.id ?? request.user?.sub),
+      { ...dto },
+    );
+  }
+
+  @Post('notification-preferences/preview')
+  async previewNotificationPreferences(
+    @Body() dto: NotificationPolicyPreviewDto,
+    @Req() request: any,
+  ) {
+    return this.notificationService.previewPolicy(
+      String(request.user?.id ?? request.user?.sub),
+      dto,
+    );
+  }
 
   @Get('privacy-settings')
   async getPrivacySettings(@Req() request: any): Promise<PrivacySettingsResponseDto> {

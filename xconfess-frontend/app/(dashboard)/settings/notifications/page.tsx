@@ -1,9 +1,17 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import { Bell, Mail, Smartphone, Moon, Save, Clock, RefreshCw } from 'lucide-react';
-import { useGlobalToast } from '@/app/components/common/Toast';
-import { normalizeApiError } from '@/app/lib/api/errors';
+import React, { useEffect, useState } from "react";
+import {
+  Bell,
+  Mail,
+  Smartphone,
+  Moon,
+  Save,
+  Clock,
+  RefreshCw,
+} from "lucide-react";
+import { useGlobalToast } from "@/app/components/common/Toast";
+import { normalizeApiError } from "@/app/lib/api/errors";
 
 interface ChannelPrefs {
   inApp: boolean;
@@ -12,6 +20,7 @@ interface ChannelPrefs {
 }
 
 interface NotificationPreferences {
+  messages: ChannelPrefs;
   reactions: ChannelPrefs;
   comments: ChannelPrefs;
   mentions: ChannelPrefs;
@@ -22,70 +31,86 @@ interface NotificationPreferences {
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
   timezone: string | null;
+  topicPreferences?: Record<string, { muted?: boolean; priority?: boolean }>;
 }
 
-type CategoryKey = 'reactions' | 'comments' | 'mentions' | 'tips' | 'reports' | 'system';
-type ChannelKey = 'inApp' | 'email' | 'push';
-type EffectiveChannelStatus = 'enabled' | 'disabled' | 'unverified';
-
-interface EffectiveNotificationPolicy {
-  categories: Record<
-    CategoryKey,
-    Record<ChannelKey, { enabled: boolean; status: EffectiveChannelStatus }>
-  >;
-  quietHours: {
-    enabled: boolean;
-    start: string;
-    end: string;
-    timezone: string | null;
-  };
-}
-
-interface EffectivePreferencesResponse {
-  preferences: NotificationPreferences;
-  effective: EffectiveNotificationPolicy;
-}
-
-const RETENTION_OPTIONS = [
-  { value: 0, label: 'All nonessential history' },
-  { value: 30, label: 'Activity older than 30 days' },
-  { value: 90, label: 'Activity older than 90 days' },
-  { value: 180, label: 'Activity older than 180 days' },
-  { value: 365, label: 'Activity older than 365 days' },
-];
+type CategoryKey =
+  | "messages"
+  | "reactions"
+  | "comments"
+  | "mentions"
+  | "tips"
+  | "reports"
+  | "system";
+type ChannelKey = "inApp" | "email" | "push";
+type PreviewResponse = {
+  valid: boolean;
+  previewAt: string;
+  issues: Array<{ code: string; message: string }>;
+  events: Array<{
+    type: string;
+    topic?: string;
+    channels: Record<ChannelKey, { enabled: boolean; reason: string }>;
+  }>;
+};
 
 const DEFAULT_PREFS: NotificationPreferences = {
-  reactions: { inApp: true, email: true, push: true },
-  comments: { inApp: true, email: true, push: true },
-  mentions: { inApp: true, email: true, push: true },
-  tips: { inApp: true, email: true, push: true },
-  reports: { inApp: true, email: true, push: true },
-  system: { inApp: true, email: true, push: true },
+  messages: { inApp: true, email: false, push: false },
+  reactions: { inApp: true, email: false, push: false },
+  comments: { inApp: true, email: false, push: false },
+  mentions: { inApp: true, email: false, push: false },
+  tips: { inApp: true, email: false, push: false },
+  reports: { inApp: true, email: false, push: false },
+  system: { inApp: true, email: false, push: false },
   enableQuietHours: false,
-  quietHoursStart: '22:00',
-  quietHoursEnd: '08:00',
+  quietHoursStart: "22:00",
+  quietHoursEnd: "08:00",
   timezone: null,
 };
 
 const CATEGORIES: { key: CategoryKey; label: string; description: string }[] = [
-  { key: 'reactions', label: 'Reactions', description: 'When someone reacts to your confession' },
-  { key: 'comments', label: 'Comments', description: 'When someone comments on your confession' },
-  { key: 'mentions', label: 'Mentions', description: 'When someone mentions you' },
-  { key: 'tips', label: 'Tips', description: 'When someone sends you a tip' },
-  { key: 'reports', label: 'Reports', description: 'Updates on content reports' },
-  { key: 'system', label: 'System', description: 'System announcements and updates' },
+  {
+    key: "messages",
+    label: "Messages",
+    description: "When you receive a new message",
+  },
+  {
+    key: "reactions",
+    label: "Reactions",
+    description: "When someone reacts to your confession",
+  },
+  {
+    key: "comments",
+    label: "Comments",
+    description: "When someone comments on your confession",
+  },
+  {
+    key: "mentions",
+    label: "Mentions",
+    description: "When someone mentions you",
+  },
+  { key: "tips", label: "Tips", description: "When someone sends you a tip" },
+  {
+    key: "reports",
+    label: "Reports",
+    description: "Updates on content reports",
+  },
+  {
+    key: "system",
+    label: "System",
+    description: "System announcements and updates",
+  },
 ];
 
 const CHANNELS: { key: ChannelKey; label: string; icon: React.ReactNode }[] = [
-  { key: 'inApp', label: 'In-App', icon: <Bell className="w-4 h-4" /> },
-  { key: 'email', label: 'Email', icon: <Mail className="w-4 h-4" /> },
-  { key: 'push', label: 'Push', icon: <Smartphone className="w-4 h-4" /> },
+  { key: "inApp", label: "In-App", icon: <Bell className="w-4 h-4" /> },
+  { key: "email", label: "Email", icon: <Mail className="w-4 h-4" /> },
+  { key: "push", label: "Push", icon: <Smartphone className="w-4 h-4" /> },
 ];
 
 export default function NotificationSettingsPage() {
-  const [preferences, setPreferences] = useState<NotificationPreferences>(DEFAULT_PREFS);
-  const [confirmedEffective, setConfirmedEffective] =
-    useState<EffectiveNotificationPolicy | null>(null);
+  const [preferences, setPreferences] =
+    useState<NotificationPreferences>(DEFAULT_PREFS);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cleanupDays, setCleanupDays] = useState(90);
@@ -93,28 +118,61 @@ export default function NotificationSettingsPage() {
   const [confirmingCleanup, setConfirmingCleanup] = useState(false);
   const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [emailAddressVerified, setEmailAddressVerified] = useState(false);
+  const [emailToVerify, setEmailToVerify] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [verificationRequested, setVerificationRequested] = useState(false);
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const toast = useGlobalToast();
 
   const loadPreferences = React.useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch('/api/notifications/preferences/effective', { credentials: 'include' });
+      const response = await fetch("/api/users/notification-preferences", {
+        credentials: "include",
+      });
       if (!response.ok) {
         const error = await normalizeApiError(response);
         throw new Error(error.message);
       }
-      const data = await response.json() as EffectivePreferencesResponse;
-      setPreferences(data.preferences);
-      setConfirmedEffective(data.effective);
+      const data = await response.json();
+      const verified = data.emailAddressVerified === true;
+      setEmailAddressVerified(verified);
+      const category = (key: CategoryKey): ChannelPrefs => ({
+        inApp: data[key]?.inApp ?? true,
+        email: verified && data[key]?.email === true,
+        push: false,
+      });
+      setPreferences({
+        messages: category("messages"),
+        reactions: category("reactions"),
+        comments: category("comments"),
+        mentions: category("mentions"),
+        tips: category("tips"),
+        reports: category("reports"),
+        system: category("system"),
+        enableQuietHours: data.enableQuietHours ?? false,
+        quietHoursStart: data.quietHoursStart ?? "22:00",
+        quietHoursEnd: data.quietHoursEnd ?? "08:00",
+        timezone: data.timezone ?? null,
+        topicPreferences: data.topicPreferences ?? {},
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load notification preferences');
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load notification preferences",
+      );
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadPreferences(); }, [loadPreferences]);
+  useEffect(() => {
+    loadPreferences();
+  }, [loadPreferences]);
 
   const toggleChannel = (category: CategoryKey, channel: ChannelKey) => {
     setPreferences((prev) => ({
@@ -130,6 +188,7 @@ export default function NotificationSettingsPage() {
     setSaving(true);
     try {
       const body = {
+        messages: preferences.messages,
         reactions: preferences.reactions,
         comments: preferences.comments,
         mentions: preferences.mentions,
@@ -140,12 +199,13 @@ export default function NotificationSettingsPage() {
         quietHoursStart: preferences.quietHoursStart,
         quietHoursEnd: preferences.quietHoursEnd,
         timezone: preferences.timezone,
+        topicPreferences: preferences.topicPreferences ?? {},
       };
 
-      const response = await fetch('/api/notifications/preferences/effective', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
+      const response = await fetch("/api/users/notification-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(body),
       });
 
@@ -153,52 +213,94 @@ export default function NotificationSettingsPage() {
         const error = await normalizeApiError(response);
         throw new Error(error.message);
       }
-      const confirmed = await response.json() as EffectivePreferencesResponse;
-      setPreferences(confirmed.preferences);
-      setConfirmedEffective(confirmed.effective);
-      toast.success('Notification preferences saved');
+      toast.success("Notification preferences saved");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to save preferences');
+      toast.error(
+        error instanceof Error ? error.message : "Failed to save preferences",
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const handleClearHistory = async () => {
-    setCleaning(true);
-    setCleanupMessage(null);
+  const requestEmailVerification = async () => {
     try {
       const response = await fetch(
-        `/api/notifications/history?retentionDays=${cleanupDays}&limit=50`,
-        { method: 'DELETE', credentials: 'include' },
+        "/api/notifications/preferences/email-verification",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ email: emailToVerify }),
+        },
       );
       if (!response.ok) {
         const error = await normalizeApiError(response);
         throw new Error(error.message);
       }
-      const result = await response.json() as {
-        removedCount: number;
-        unreadCount: number;
-        hasMore: boolean;
-      };
-      setCleanupMessage(
-        `${result.removedCount} notifications cleared. ${result.unreadCount} unread remain.${
-          result.hasMore ? ' More eligible history remains; clear again to process the next batch.' : ''
-        }`,
+      setVerificationRequested(true);
+      toast.success("Verification code sent");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not send verification code",
       );
-      setConfirmingCleanup(false);
-    } catch (error) {
-      setCleanupMessage(
-        error instanceof Error ? error.message : 'Failed to clear notification history',
-      );
-    } finally {
-      setCleaning(false);
     }
   };
 
-  const describeStatus = (status: EffectiveChannelStatus) => {
-    if (status === 'unverified') return 'unverified';
-    return status === 'enabled' ? 'on' : 'off';
+  const verifyEmail = async () => {
+    try {
+      const response = await fetch(
+        "/api/notifications/preferences/email-verification/confirm",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ token: verificationCode }),
+        },
+      );
+      if (!response.ok) {
+        const error = await normalizeApiError(response);
+        throw new Error(error.message);
+      }
+      setEmailAddressVerified(true);
+      setVerificationRequested(false);
+      setVerificationCode("");
+      await loadPreferences();
+      toast.success("Email address verified");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Email verification failed",
+      );
+    }
+  };
+
+  const previewPreferences = async () => {
+    setPreviewing(true);
+    try {
+      const response = await fetch(
+        "/api/users/notification-preferences/preview",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            previewAt: new Date().toISOString(),
+            preferences,
+          }),
+        },
+      );
+      if (!response.ok) {
+        const error = await normalizeApiError(response);
+        throw new Error(error.message);
+      }
+      setPreview(await response.json());
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not preview preferences",
+      );
+    } finally {
+      setPreviewing(false);
+    }
   };
 
   if (loading) {
@@ -214,7 +316,10 @@ export default function NotificationSettingsPage() {
       <div className="max-w-2xl mx-auto p-6">
         <div className="bg-red-900/20 border border-red-800 rounded-xl p-6 text-center">
           <p className="text-red-200 mb-4">{error}</p>
-          <button onClick={loadPreferences} className="px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-white">
+          <button
+            onClick={loadPreferences}
+            className="px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-white"
+          >
             Retry
           </button>
         </div>
@@ -234,57 +339,63 @@ export default function NotificationSettingsPage() {
         </p>
       </div>
 
-      {confirmedEffective && (
-        <section
-          aria-labelledby="effective-notifications-heading"
-          className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6"
-        >
-          <h2 id="effective-notifications-heading" className="text-lg font-semibold text-white">
-            Effective delivery
-          </h2>
-          <p className="text-sm text-gray-400 mt-1">
-            Confirmed server policy; pending edits are not reflected here.
+      <section className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
+        <h2 className="text-lg font-semibold text-white">
+          Verify email delivery
+        </h2>
+        {emailAddressVerified ? (
+          <p className="text-sm text-green-300 mt-2">
+            Email destination verified.
           </p>
-          <ul className="mt-4 space-y-3">
-            {CATEGORIES.map((category) => {
-              const channels = confirmedEffective.categories[category.key];
-              const delivery = CHANNELS.map((channel) => {
-                const state = channels[channel.key];
-                return `${channel.label} ${describeStatus(state.status)}`;
-              }).join(', ');
-              return (
-                <li key={category.key} className="flex items-center justify-between gap-4 text-sm">
-                  <span className="text-gray-200">
-                    <strong>{category.label}:</strong> {delivery}
-                  </span>
-                  <a
-                    className="shrink-0 text-purple-300 underline underline-offset-2"
-                    href={`#category-${category.key}`}
-                    aria-label={`Edit ${category.label} notification settings`}
-                  >
-                    Edit
-                  </a>
-                </li>
-              );
-            })}
-            <li className="flex items-center justify-between gap-4 text-sm">
-              <span className="text-gray-200">
-                <strong>Quiet hours:</strong>{' '}
-                {confirmedEffective.quietHours.enabled
-                  ? `On, ${confirmedEffective.quietHours.start}–${confirmedEffective.quietHours.end}`
-                  : 'Off'}
-              </span>
-              <a
-                className="shrink-0 text-purple-300 underline underline-offset-2"
-                href="#quiet-hours"
-                aria-label="Edit quiet hours settings"
+        ) : (
+          <>
+            <p className="text-sm text-gray-400 mt-2">
+              Verify an email address before enabling email notifications. The
+              address is not shown after verification.
+            </p>
+            <div className="flex flex-wrap gap-3 mt-4">
+              <input
+                type="email"
+                value={emailToVerify}
+                onChange={(event) => setEmailToVerify(event.target.value)}
+                placeholder="you@example.com"
+                aria-label="Email address to verify"
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm"
+              />
+              <button
+                type="button"
+                onClick={requestEmailVerification}
+                disabled={!emailToVerify || verificationRequested}
+                className="px-4 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50"
               >
-                Edit
-              </a>
-            </li>
-          </ul>
-        </section>
-      )}
+                Send code
+              </button>
+              {verificationRequested && (
+                <>
+                  <input
+                    type="text"
+                    value={verificationCode}
+                    onChange={(event) =>
+                      setVerificationCode(event.target.value)
+                    }
+                    placeholder="Verification code"
+                    aria-label="Email verification code"
+                    className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={verifyEmail}
+                    disabled={!verificationCode}
+                    className="px-4 py-2 rounded-lg bg-green-700 text-white disabled:opacity-50"
+                  >
+                    Verify email
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </section>
 
       {/* Category × Channel Matrix */}
       <div className="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden mb-6">
@@ -292,9 +403,14 @@ export default function NotificationSettingsPage() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-zinc-800">
-                <th className="text-left p-4 text-gray-400 font-medium">Category</th>
+                <th className="text-left p-4 text-gray-400 font-medium">
+                  Category
+                </th>
                 {CHANNELS.map((ch) => (
-                  <th key={ch.key} className="p-4 text-gray-400 font-medium text-center">
+                  <th
+                    key={ch.key}
+                    className="p-4 text-gray-400 font-medium text-center"
+                  >
                     <div className="flex items-center justify-center gap-1">
                       {ch.icon}
                       <span className="hidden sm:inline">{ch.label}</span>
@@ -305,7 +421,10 @@ export default function NotificationSettingsPage() {
             </thead>
             <tbody>
               {CATEGORIES.map((cat) => (
-                <tr id={`category-${cat.key}`} key={cat.key} className="border-b border-zinc-800 last:border-0 hover:bg-zinc-800/50">
+                <tr
+                  key={cat.key}
+                  className="border-b border-zinc-800 last:border-0 hover:bg-zinc-800/50"
+                >
                   <td className="p-4">
                     <p className="text-white font-medium">{cat.label}</p>
                     <p className="text-gray-500 text-sm">{cat.description}</p>
@@ -315,15 +434,34 @@ export default function NotificationSettingsPage() {
                       <button
                         type="button"
                         onClick={() => toggleChannel(cat.key, ch.key)}
-                        aria-label={`${cat.label} ${ch.label}`}
-                        aria-pressed={preferences[cat.key][ch.key]}
+                        disabled={
+                          (ch.key === "email" && !emailAddressVerified) ||
+                          ch.key === "push"
+                        }
+                        aria-label={`${cat.label} ${ch.label} notifications`}
+                        title={
+                          ch.key === "email" && !emailAddressVerified
+                            ? "Verify an email address first"
+                            : ch.key === "push"
+                              ? "Verified device delivery is not configured"
+                              : undefined
+                        }
                         className={`w-10 h-6 rounded-full transition-colors relative ${
-                          preferences[cat.key][ch.key] ? 'bg-purple-600' : 'bg-zinc-700'
+                          preferences[cat.key][ch.key]
+                            ? "bg-purple-600"
+                            : "bg-zinc-700"
+                        } ${
+                          (ch.key === "email" && !emailAddressVerified) ||
+                          ch.key === "push"
+                            ? "opacity-50 cursor-not-allowed"
+                            : ""
                         }`}
                       >
                         <span
                           className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
-                            preferences[cat.key][ch.key] ? 'translate-x-[18px]' : 'translate-x-0.5'
+                            preferences[cat.key][ch.key]
+                              ? "translate-x-[18px]"
+                              : "translate-x-0.5"
                           }`}
                         />
                       </button>
@@ -336,6 +474,80 @@ export default function NotificationSettingsPage() {
         </div>
       </div>
 
+      <section className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              Effective delivery preview
+            </h2>
+            <p className="text-sm text-gray-400 mt-1">
+              Evaluate representative events at the current time without saving
+              or sending notifications.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={previewPreferences}
+            disabled={previewing}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50"
+          >
+            {previewing ? "Previewing…" : "Preview"}
+          </button>
+        </div>
+        {preview && (
+          <div className="mt-4 space-y-3">
+            <p
+              className={`text-sm ${preview.valid ? "text-green-300" : "text-amber-300"}`}
+            >
+              {preview.valid
+                ? "Policy combinations are valid."
+                : "Resolve the invalid policy combinations below."}
+            </p>
+            {preview.issues.map((issue) => (
+              <p key={issue.code} className="text-sm text-amber-300">
+                {issue.message}
+              </p>
+            ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-gray-300">
+                <thead>
+                  <tr className="text-left text-gray-400">
+                    <th className="py-2">Event</th>
+                    <th>In-App</th>
+                    <th>Email</th>
+                    <th>Push</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.events.map((event, index) => (
+                    <tr
+                      key={`${event.type}-${event.topic ?? ""}-${index}`}
+                      className="border-t border-zinc-800"
+                    >
+                      <td className="py-2">
+                        {event.topic
+                          ? `${event.type} (${event.topic})`
+                          : event.type}
+                      </td>
+                      {(["inApp", "email", "push"] as const).map((channel) => (
+                        <td key={channel} className="pr-3">
+                          {event.channels[channel].enabled
+                            ? "Enabled"
+                            : event.channels[channel].reason.replaceAll(
+                                "_",
+                                " ",
+                              )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Quiet Hours */}
       <div id="quiet-hours" className="bg-zinc-900 rounded-xl border border-zinc-800 p-6 mb-6">
         <div className="flex items-center justify-between mb-4">
@@ -343,21 +555,27 @@ export default function NotificationSettingsPage() {
             <Moon className="w-6 h-6 text-indigo-400" />
             <div>
               <h2 className="text-lg font-semibold text-white">Quiet Hours</h2>
-              <p className="text-sm text-gray-400">Suppress notifications during specified hours</p>
+              <p className="text-sm text-gray-400">
+                Suppress notifications during specified hours
+              </p>
             </div>
           </div>
           <button
-            type="button"
-            onClick={() => setPreferences((p) => ({ ...p, enableQuietHours: !p.enableQuietHours }))}
-            aria-label="Quiet hours"
-            aria-pressed={preferences.enableQuietHours}
+            onClick={() =>
+              setPreferences((p) => ({
+                ...p,
+                enableQuietHours: !p.enableQuietHours,
+              }))
+            }
             className={`w-12 h-7 rounded-full transition-colors relative ${
-              preferences.enableQuietHours ? 'bg-purple-600' : 'bg-zinc-700'
+              preferences.enableQuietHours ? "bg-purple-600" : "bg-zinc-700"
             }`}
           >
             <span
               className={`absolute top-0.5 w-6 h-6 bg-white rounded-full shadow transition-transform ${
-                preferences.enableQuietHours ? 'translate-x-[22px]' : 'translate-x-0.5'
+                preferences.enableQuietHours
+                  ? "translate-x-[22px]"
+                  : "translate-x-0.5"
               }`}
             />
           </button>
@@ -371,8 +589,13 @@ export default function NotificationSettingsPage() {
               <input
                 id="quiet-hours-start"
                 type="time"
-                value={preferences.quietHoursStart || '22:00'}
-                onChange={(e) => setPreferences((p) => ({ ...p, quietHoursStart: e.target.value }))}
+                value={preferences.quietHoursStart || "22:00"}
+                onChange={(e) =>
+                  setPreferences((p) => ({
+                    ...p,
+                    quietHoursStart: e.target.value,
+                  }))
+                }
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm"
               />
             </div>
@@ -382,8 +605,31 @@ export default function NotificationSettingsPage() {
               <input
                 id="quiet-hours-end"
                 type="time"
-                value={preferences.quietHoursEnd || '08:00'}
-                onChange={(e) => setPreferences((p) => ({ ...p, quietHoursEnd: e.target.value }))}
+                value={preferences.quietHoursEnd || "08:00"}
+                onChange={(e) =>
+                  setPreferences((p) => ({
+                    ...p,
+                    quietHoursEnd: e.target.value,
+                  }))
+                }
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <label
+                className="text-sm text-gray-300"
+                htmlFor="quiet-hours-timezone"
+              >
+                Time zone:
+              </label>
+              <input
+                id="quiet-hours-timezone"
+                type="text"
+                value={preferences.timezone || "UTC"}
+                onChange={(e) =>
+                  setPreferences((p) => ({ ...p, timezone: e.target.value }))
+                }
+                placeholder="America/New_York"
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm"
               />
             </div>

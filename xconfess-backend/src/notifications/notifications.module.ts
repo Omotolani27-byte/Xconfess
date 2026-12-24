@@ -5,6 +5,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { Notification } from './entities/notification.entity';
 import { NotificationPreference } from './entities/notification-preference.entity';
+import { NotificationChannelVerification } from './entities/notification-channel-verification.entity';
 import { NotificationDigestRecord } from './digest/entities/notification-digest-record.entity';
 import { NotificationDigestService } from './digest/notification-digest.service';
 import { NotificationService } from './services/notification.service';
@@ -27,6 +28,7 @@ import { User } from '../user/entities/user.entity';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { LoggerModule } from '../logger/logger.module';
 import { EmailModule } from '../email/email.module';
+import { NotificationChannelVerificationService } from './services/notification-channel-verification.service';
 
 const jobsEnabled = process.env.ENABLE_BACKGROUND_JOBS === 'true';
 
@@ -35,6 +37,7 @@ const jobsEnabled = process.env.ENABLE_BACKGROUND_JOBS === 'true';
     TypeOrmModule.forFeature([
       Notification,
       NotificationPreference,
+      NotificationChannelVerification,
       NotificationDigestRecord,
       OutboxEvent,
       User,
@@ -70,11 +73,13 @@ const jobsEnabled = process.env.ENABLE_BACKGROUND_JOBS === 'true';
     AuditLogModule,
     LoggerModule,
     EmailModule,
+    AnalyticsModule,
   ],
   controllers: [NotificationController, DlqAdminController],
   providers: [
     NotificationService,
     EmailNotificationService,
+    NotificationChannelVerificationService,
     NotificationDigestService,
     ...(jobsEnabled ? [NotificationProcessor] : []),
     NotificationGateway,
