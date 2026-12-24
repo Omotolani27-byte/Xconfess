@@ -51,6 +51,9 @@ export class NotificationService {
     private preferenceRepository: Repository<NotificationPreference>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(ConversationNotificationPreference)
+    private conversationPreferenceRepository: Repository<ConversationNotificationPreference>,
+    private readonly deliveryMetrics: NotificationDeliveryMetricsService,
     @InjectQueue(NOTIFICATION_QUEUE)
     private notificationQueue: Queue,
     private readonly appLogger: AppLogger,
@@ -63,6 +66,7 @@ export class NotificationService {
     jobId?: string,
   ): Promise<NotificationDeliveryOutcome> {
     if (this.configService.get<string>('ENABLE_BACKGROUND_JOBS') !== 'true') {
+      await this.recordDeliveryOutcome('skipped');
       const requestId =
         payload?.requestId || payload?.messageId || jobId || 'unknown';
       this.appLogger.warn(
@@ -89,10 +93,11 @@ export class NotificationService {
     const userId = payload?.userId || payload?.recipientId;
     const actorId =
       payload?.actorId ||
-      payload?.senderId ||
+      payload?.actorUserId ||
       payload?.initiatorId ||
       payload?.metadata?.actorId ||
-      payload?.metadata?.senderId;
+      payload?.metadata?.senderId ||
+      (payload?.conversation ? undefined : payload?.senderId);
 
     if (userId && actorId) {
       const recipientNum = parseInt(String(userId), 10);
@@ -117,6 +122,7 @@ export class NotificationService {
             Boolean(actor?.isUserBlocked(recipientNum));
 
           if (isBlocked) {
+            await this.recordDeliveryOutcome('skipped');
             this.appLogger.warn(
               `enqueueNotification skipped (actor blocked): type=${type} recipient=${recipientNum} actor=${actorNum}`,
               'NotificationService',
@@ -140,6 +146,7 @@ export class NotificationService {
 
           const isMuted = Boolean(recipient?.isUserMuted(actorNum));
           if (isMuted) {
+            await this.recordDeliveryOutcome('skipped');
             this.appLogger.warn(
               `enqueueNotification skipped (actor muted): type=${type} recipient=${recipientNum} actor=${actorNum}`,
               'NotificationService',
@@ -169,13 +176,39 @@ export class NotificationService {
       }
     }
 
-    if (userId) {
+    const conversationPreference = await this.getConversationPreference(
+      type,
+      userId,
+      payload?.conversation,
+    );
+    if (conversationPreference?.muted) {
+      await this.recordDeliveryOutcome('skipped');
+      this.appLogger.warn(
+        `enqueueNotification skipped (conversation muted): type=${type} userId=${userId}`,
+        'NotificationService',
+      );
+      this.appLogger.incrementCounter('notification_delivery_skipped_total', 1, {
+        queue: NOTIFICATION_QUEUE,
+        notificationType: type,
+        reason: 'conversation_muted',
+      });
+      return {
+        state: NotificationDeliveryState.SKIPPED,
+        reason: 'conversation_muted',
+        queue: NOTIFICATION_QUEUE,
+        jobId,
+      };
+    }
+
+    const conversationPriority = conversationPreference?.priority === true;
+    if (userId && !conversationPriority) {
       const canDeliver = await this.shouldDeliverEmail(
         userId,
         type,
         payload?.metadata?.topic,
       );
       if (!canDeliver) {
+        await this.recordDeliveryOutcome('skipped');
         this.appLogger.warn(
           `enqueueNotification skipped (email preference disabled): type=${type} userId=${userId}`,
           'NotificationService',
@@ -198,15 +231,24 @@ export class NotificationService {
       }
     }
 
-    await this.notificationQueue.add(
-      'send-notification',
-      {
-        ...payload,
-        type,
-        correlationId: CorrelationContext.getOrGenerateRequestId(),
-      },
-      { jobId },
-    );
+    try {
+      await this.notificationQueue.add(
+        'send-notification',
+        {
+          ...payload,
+          type,
+          ...(type === 'message_notification' || type === 'reply_notification'
+            ? { conversationPriority }
+            : {}),
+          correlationId: CorrelationContext.getOrGenerateRequestId(),
+        },
+        { jobId },
+      );
+    } catch (error) {
+      await this.recordDeliveryOutcome('failed');
+      throw error;
+    }
+    await this.recordDeliveryOutcome('queued');
 
     this.appLogger.incrementCounter('notification_queue_enqueued_total', 1, {
       queue: NOTIFICATION_QUEUE,
@@ -220,6 +262,49 @@ export class NotificationService {
       jobName: 'send-notification',
       jobId,
     };
+  }
+
+  private async recordDeliveryOutcome(
+    outcome: 'queued' | 'sent' | 'skipped' | 'retried' | 'failed',
+  ): Promise<void> {
+    try {
+      await this.deliveryMetrics.recordOutcome(outcome);
+    } catch (error) {
+      this.appLogger.error(
+        `Failed to persist notification delivery aggregate (${outcome})`,
+        error instanceof Error ? error.stack : undefined,
+        'NotificationService',
+      );
+    }
+  }
+
+  private async getConversationPreference(
+    type: string,
+    userId: string | undefined,
+    conversation: { confessionId?: string; senderId?: string } | undefined,
+  ): Promise<Pick<ConversationNotificationPreference, 'muted' | 'priority'> | null> {
+    if (
+      (type !== 'message_notification' && type !== 'reply_notification') ||
+      !userId ||
+      !conversation?.confessionId ||
+      !conversation.senderId
+    ) {
+      return null;
+    }
+
+    const ownerUserId = Number(userId);
+    if (!Number.isSafeInteger(ownerUserId) || ownerUserId <= 0) {
+      return null;
+    }
+
+    return this.conversationPreferenceRepository.findOne({
+      where: {
+        ownerUserId,
+        confessionId: conversation.confessionId,
+        senderId: conversation.senderId,
+      },
+      select: { muted: true, priority: true },
+    });
   }
 
   /**

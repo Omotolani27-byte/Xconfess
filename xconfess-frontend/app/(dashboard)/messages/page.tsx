@@ -15,6 +15,7 @@ import { useGlobalToast } from '@/app/components/common/Toast';
 import { useMessageE2E } from '@/app/lib/hooks/useMessageE2E';
 import { ENCRYPTED_PREVIEW } from '@/app/lib/crypto/messageE2E';
 import { ConfirmDialog } from '@/app/components/admin/ConfirmDialog';
+import { ConversationMessageSearch } from '@/app/components/messages/ConversationMessageSearch';
 
 function extractPageData<T>(payload: unknown): T[] {
   if (!payload || typeof payload !== 'object') return [];
@@ -196,6 +197,7 @@ export default function MessagesPage() {
   const toast = useGlobalToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageFetchIdRef = useRef(0);
 
   const fetchThreads = useCallback(async () => {
     try {
@@ -248,6 +250,7 @@ export default function MessagesPage() {
 
   const fetchMessages = useCallback(
     async (thread: Thread) => {
+      const requestId = ++messageFetchIdRef.current;
       try {
         setIsLoadingMessages(true);
         setMessagesError(null);
@@ -262,19 +265,27 @@ export default function MessagesPage() {
               decryptedContent: ENCRYPTED_PREVIEW,
               decryptedReply: m.replyContent ? ENCRYPTED_PREVIEW : null,
             }));
-        setMessages(decrypted);
-    } catch (error) {
-      if (isExpectedDevOfflineError(error)) {
-        console.debug('Skipping expected local thread error while backend is offline.');
-        setMessagesError('Messages will appear once the local backend is running.');
-      } else {
-        console.error('Failed to fetch messages:', error);
-        setMessagesError('Unable to load messages for this conversation.');
+        if (requestId === messageFetchIdRef.current) {
+          setMessages(decrypted);
+        }
+      } catch (error) {
+        if (requestId === messageFetchIdRef.current) {
+          if (isExpectedDevOfflineError(error)) {
+            console.debug('Skipping expected local thread error while backend is offline.');
+            setMessagesError('Messages will appear once the local backend is running.');
+          } else {
+            console.error('Failed to fetch messages:', error);
+            setMessagesError('Unable to load messages for this conversation.');
+          }
+        }
+      } finally {
+        if (requestId === messageFetchIdRef.current) {
+          setIsLoadingMessages(false);
+        }
       }
-    } finally {
-      setIsLoadingMessages(false);
-    }
-  }, [decryptMessages, e2eReady]);
+    },
+    [decryptMessages, e2eReady],
+  );
 
   useEffect(() => {
     fetchThreads();
@@ -377,15 +388,29 @@ export default function MessagesPage() {
   };
 
   const handleSelectThread = (thread: Thread) => {
+    messageFetchIdRef.current += 1;
+    setMessages([]);
+    setIsLoadingMessages(true);
     setSelectedThread(thread);
     setMessagesError(null);
   };
 
   const handleBackToList = () => {
+    messageFetchIdRef.current += 1;
+    setMessages([]);
     setSelectedThread(null);
     setShowMobileList(true);
     setMessagesError(null);
   };
+
+  const navigateToMessage = useCallback((messageId: number) => {
+    const matchingElements = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-conversation-message-id]'),
+    ).filter((element) => element.dataset.conversationMessageId === String(messageId));
+    const target = matchingElements.find((element) => element.getClientRects().length > 0)
+      ?? matchingElements[0];
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }, []);
 
   return (
     <AuthGuard>
@@ -502,6 +527,13 @@ export default function MessagesPage() {
                   </div>
                 </div>
               </div>
+              {e2eReady && !isLoadingMessages && !messagesError && (
+                <ConversationMessageSearch
+                  key={`mobile-${selectedThread.confessionId}:${selectedThread.senderId}`}
+                  messages={messages}
+                  onNavigate={navigateToMessage}
+                />
+              )}
               <ScrollArea className="flex-1 p-3 bg-gray-50 dark:bg-gray-900">
                 {isLoadingMessages || !e2eReady ? (
                   <div className="space-y-3">
@@ -529,7 +561,11 @@ export default function MessagesPage() {
                 ) : (
                   <div className="space-y-4 pb-4">
                     {messages.map((msg) => (
-                      <div key={msg.id} className="space-y-1.5">
+                      <div
+                        key={msg.id}
+                        data-conversation-message-id={msg.id}
+                        className="space-y-1.5"
+                      >
                         <div className={`flex ${selectedThread.isAuthor ? 'justify-start' : 'justify-end'}`}>
                           <Card className={`max-w-[85%] p-2.5 ${
                             selectedThread.isAuthor
@@ -679,6 +715,13 @@ export default function MessagesPage() {
                     </div>
                   </div>
                 </div>
+                {e2eReady && !isLoadingMessages && !messagesError && (
+                  <ConversationMessageSearch
+                    key={`desktop-${selectedThread.confessionId}:${selectedThread.senderId}`}
+                    messages={messages}
+                    onNavigate={navigateToMessage}
+                  />
+                )}
 
                 <ScrollArea className="flex-1 p-4 bg-gray-50 dark:bg-gray-900">
                   {isLoadingMessages || !e2eReady ? (
@@ -699,7 +742,11 @@ export default function MessagesPage() {
                   ) : (
                     <div className="space-y-6 pb-4">
                       {messages.map((msg) => (
-                        <div key={msg.id} className="space-y-2">
+                        <div
+                          key={msg.id}
+                          data-conversation-message-id={msg.id}
+                          className="space-y-2"
+                        >
                           <div className={`flex ${selectedThread.isAuthor ? 'justify-start' : 'justify-end'}`}>
                             <Card className={`max-w-[80%] p-3 ${
                               selectedThread.isAuthor

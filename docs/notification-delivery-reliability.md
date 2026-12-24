@@ -135,3 +135,28 @@ Failed async jobs are visible through the existing admin DLQ endpoints:
 
 Outbox rows now distinguish `PENDING`, `PROCESSING`, `COMPLETED`, `SKIPPED`,
 and `FAILED`.
+
+## Aggregate delivery trends
+
+Operators with the `VIEW_ANALYTICS` capability can read
+`GET /analytics/notifications/delivery?days=30`. The optional `days` value must
+be an integer from 1 through 90; results are daily UTC buckets and contain no
+message content, email addresses, account identifiers, or per-account history.
+
+The endpoint reads only the aggregate counter table. Delivery enqueue,
+successful send, intentional skip, retry, and terminal enqueue/worker failures
+increment daily outcome counters; raw notification payloads are not retained
+for this report. Buckets with fewer than five outcome events are fully
+suppressed, and individual outcome counts below five are returned as `null`.
+The response contains at most 90 buckets.
+
+## Notification copy and locales
+
+Email notification templates are keyed by the notification enum and the
+outbox-delivered notification event types in
+`xconfess-backend/src/notifications/notification-copy.ts`. Each supported
+locale has a complete catalog under `xconfess-backend/src/notifications/copy/locales/`.
+The backend test command runs `scripts/check-notification-copy.js`, which
+fails for missing/empty translations, missing dispatched event templates, or
+interpolation-variable drift from English. Template interpolation is escaped
+for HTML, and message bodies are deliberately not template variables.

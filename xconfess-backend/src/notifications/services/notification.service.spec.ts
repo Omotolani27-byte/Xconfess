@@ -12,6 +12,9 @@ import { NOTIFICATION_QUEUE } from '../processors/notification.processor';
 import { AppLogger } from '../../logger/logger.service';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../../user/entities/user.entity';
+import { ConversationNotificationPreference } from '../entities/conversation-notification-preference.entity';
+import { NotificationDeliveryState } from '../delivery-state';
+import { NotificationDeliveryMetricsService } from '../../analytics/notification-delivery-metrics.service';
 
 describe('NotificationService', () => {
   let service: NotificationService;
@@ -42,6 +45,7 @@ describe('NotificationService', () => {
     appLoggerMock = {
       incrementCounter: jest.fn(),
       warn: jest.fn(),
+      error: jest.fn(),
     };
 
     preferenceRepoMock = {
@@ -69,6 +73,12 @@ describe('NotificationService', () => {
         ),
       },
     };
+    conversationPreferenceRepoMock = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
+    deliveryMetricsMock = {
+      recordOutcome: jest.fn().mockResolvedValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -84,6 +94,14 @@ describe('NotificationService', () => {
         {
           provide: getRepositoryToken(User),
           useValue: userRepoMock,
+        },
+        {
+          provide: getRepositoryToken(ConversationNotificationPreference),
+          useValue: conversationPreferenceRepoMock,
+        },
+        {
+          provide: NotificationDeliveryMetricsService,
+          useValue: deliveryMetricsMock,
         },
         {
           provide: getQueueToken(NOTIFICATION_QUEUE),
@@ -106,6 +124,88 @@ describe('NotificationService', () => {
 
     service = module.get<NotificationService>(NotificationService);
     appLoggerMock = module.get<AppLogger>(AppLogger) as any;
+  });
+
+  describe('enqueueNotification conversation overrides', () => {
+    const payload = {
+      userId: '17',
+      senderId: '22222222-2222-4222-8222-222222222222',
+      conversation: {
+        confessionId: '11111111-1111-4111-8111-111111111111',
+        senderId: '22222222-2222-4222-8222-222222222222',
+      },
+      message: '[Encrypted message]',
+    };
+
+    it('does not enqueue muted conversations', async () => {
+      conversationPreferenceRepoMock.findOne.mockResolvedValue({
+        muted: true,
+        priority: true,
+      });
+
+      const outcome = await service.enqueueNotification(
+        'message_notification',
+        payload,
+        'message-1',
+      );
+
+      expect(conversationPreferenceRepoMock.findOne).toHaveBeenCalledWith({
+        where: {
+          ownerUserId: 17,
+          confessionId: payload.conversation.confessionId,
+          senderId: payload.conversation.senderId,
+        },
+        select: { muted: true, priority: true },
+      });
+      expect(queueMock.add).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({
+        state: NotificationDeliveryState.SKIPPED,
+        reason: 'conversation_muted',
+      });
+      expect(deliveryMetricsMock.recordOutcome).toHaveBeenCalledWith('skipped');
+    });
+
+    it('records an enqueue failure and propagates it for retry', async () => {
+      queueMock.add.mockRejectedValueOnce(new Error('queue unavailable'));
+
+      await expect(
+        service.enqueueNotification('system', { title: 'Synthetic', message: 'Synthetic' }),
+      ).rejects.toThrow('queue unavailable');
+
+      expect(deliveryMetricsMock.recordOutcome).toHaveBeenCalledWith('failed');
+    });
+
+    it('enqueues priority conversations despite ordinary email suppression', async () => {
+      conversationPreferenceRepoMock.findOne.mockResolvedValue({
+        muted: false,
+        priority: true,
+      });
+      jest.spyOn(service, 'shouldDeliverEmail').mockResolvedValue(false);
+
+      await service.enqueueNotification('reply_notification', payload, 'reply-1');
+
+      expect(service.shouldDeliverEmail).not.toHaveBeenCalled();
+      expect(userRepoMock.findOne).not.toHaveBeenCalled();
+      expect(queueMock.add).toHaveBeenCalledWith(
+        'send-notification',
+        expect.objectContaining({
+          type: 'reply_notification',
+          conversationPriority: true,
+        }),
+        { jobId: 'reply-1' },
+      );
+    });
+
+    it('propagates preference-store failures without enqueueing', async () => {
+      conversationPreferenceRepoMock.findOne.mockRejectedValue(
+        new Error('conversation preference store unavailable'),
+      );
+
+      await expect(
+        service.enqueueNotification('message_notification', payload),
+      ).rejects.toThrow('conversation preference store unavailable');
+      expect(queueMock.add).not.toHaveBeenCalled();
+    });
   });
 
   describe('createNotification', () => {

@@ -18,6 +18,8 @@ import { Tip } from '../tipping/entities/tip.entity';
 import { StellarAnchor } from '../stellar/entities/stellar-anchor.entity';
 import { AnalyticsConsentRecord } from './entities/analytics-consent-record.entity';
 import { AnalyticsConsentService } from './analytics-consent.service';
+import { NotificationDeliveryAggregate } from './entities/notification-delivery-aggregate.entity';
+import { NotificationDeliveryMetricsService } from './notification-delivery-metrics.service';
 
 @Global()
 @Module({
@@ -33,6 +35,7 @@ import { AnalyticsConsentService } from './analytics-consent.service';
       Tip,
       StellarAnchor,
       AnalyticsConsentRecord,
+      NotificationDeliveryAggregate,
     ]),
     CacheModule,
   ],
@@ -43,6 +46,7 @@ import { AnalyticsConsentService } from './analytics-consent.service';
     AnalyticsConsentService,
     TractionMetricsService,
     FunnelMetricsService,
+    NotificationDeliveryMetricsService,
   ],
   exports: [
     AnalyticsService,
@@ -50,6 +54,7 @@ import { AnalyticsConsentService } from './analytics-consent.service';
     AnalyticsConsentService,
     TractionMetricsService,
     FunnelMetricsService,
+    NotificationDeliveryMetricsService,
   ],
 })
 export class AnalyticsModule {}

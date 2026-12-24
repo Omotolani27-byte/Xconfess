@@ -1,0 +1,101 @@
+{
+  "new_message": {
+    "subject": "Neue Nachricht auf xConfess",
+    "heading": "Neue Nachricht",
+    "body": "Du hast eine neue anonyme Nachricht erhalten.",
+    "action": "Nachrichten ansehen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "message_batch": {
+    "subject": "{{count}} neue Nachrichten auf xConfess",
+    "heading": "Neue Nachrichten",
+    "body": "Du hast {{count}} ungelesene Nachrichten.",
+    "action": "Nachrichten ansehen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "system": {
+    "subject": "Kontoaktualisierung auf xConfess",
+    "heading": "Kontoaktualisierung",
+    "body": "Es gibt eine neue Aktualisierung für dein Konto.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "mention": {
+    "subject": "Du wurdest auf xConfess erwähnt",
+    "heading": "Du wurdest erwähnt",
+    "body": "Jemand hat dich in einer Unterhaltung erwähnt.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "comment_reply": {
+    "subject": "Neue Antwort auf xConfess",
+    "heading": "Neue Antwort",
+    "body": "Jemand hat auf deinen Kommentar geantwortet.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "message_notification": {
+    "subject": "Neue Nachricht auf xConfess",
+    "heading": "Neue Nachricht",
+    "body": "Du hast eine neue anonyme Nachricht erhalten.",
+    "action": "Nachrichten ansehen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "reply_notification": {
+    "subject": "Neue Antwort auf xConfess",
+    "heading": "Neue Antwort",
+    "body": "Du hast eine Antwort auf deine Nachricht erhalten.",
+    "action": "Nachrichten ansehen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "comment_notification": {
+    "subject": "Neuer Kommentar auf xConfess",
+    "heading": "Neuer Kommentar",
+    "body": "Jemand hat eine Beichte kommentiert, der du folgst.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "reaction_notification": {
+    "subject": "Neue Reaktion auf xConfess",
+    "heading": "Neue Reaktion",
+    "body": "Jemand hat auf eine Beichte reagiert, der du folgst.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "reaction_update": {
+    "subject": "Reaktionsaktualisierung auf xConfess",
+    "heading": "Reaktionsaktualisierung",
+    "body": "Eine Reaktion auf eine Beichte, der du folgst, wurde aktualisiert.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  },
+  "report_notification": {
+    "subject": "Moderationsmeldung auf xConfess",
+    "heading": "Moderationsmeldung",
+    "body": "Eine Meldung kann jetzt überprüft werden.",
+    "action": "xConfess öffnen",
+    "preferencePrompt": "Verwalte deine",
+    "preferenceLink": "Benachrichtigungseinstellungen",
+    "footer": "xConfess — Anonyme Geständnisse"
+  }
+}

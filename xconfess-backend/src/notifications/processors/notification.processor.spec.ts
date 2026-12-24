@@ -3,6 +3,7 @@ import { EmailNotificationService } from '../services/email-notification.service
 import { AppLogger } from '../../logger/logger.service';
 import { Queue, Job } from 'bullmq';
 import { CorrelationContext } from '../../common/correlation/correlation.context';
+import { NotificationDeliveryMetricsService } from '../../analytics/notification-delivery-metrics.service';
 
 describe('NotificationProcessor', () => {
   let processor: NotificationProcessor;
@@ -28,11 +29,13 @@ describe('NotificationProcessor', () => {
       observeTimer: jest.fn(),
       error: jest.fn(),
     };
+    deliveryMetrics = { recordOutcome: jest.fn().mockResolvedValue(undefined) };
 
     processor = new NotificationProcessor(
       emailNotificationService as unknown as EmailNotificationService,
       dlqQueue as unknown as Queue<NotificationJobData>,
       appLogger as unknown as AppLogger,
+      deliveryMetrics as unknown as NotificationDeliveryMetricsService,
     );
   });
 
@@ -47,6 +50,7 @@ describe('NotificationProcessor', () => {
 
     await expect(processor.process(job)).resolves.not.toThrow();
     expect(emailNotificationService.sendEmail).toHaveBeenCalledWith(job.data);
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('sent');
   });
 
   it('binds a persisted correlation ID while processing a queued job', async () => {
@@ -127,6 +131,7 @@ describe('NotificationProcessor', () => {
       expect.objectContaining({ queue: NOTIFICATION_QUEUE, jobName: job.name, attempt: job.attemptsMade }),
     );
     expect(dlqQueue.add).not.toHaveBeenCalled();
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('retried');
   });
 
   it('should move exhausted failed jobs to the dead-letter queue and count failures', async () => {
@@ -140,6 +145,7 @@ describe('NotificationProcessor', () => {
 
     await processor.onFailed(job, new Error('terminal failure'));
 
+    expect(deliveryMetrics.recordOutcome).toHaveBeenCalledWith('failed');
     expect(appLogger.incrementCounter).toHaveBeenCalledWith(
       'notification_queue_failure_total',
       1,

@@ -1,10 +1,12 @@
 import { NotificationService } from './notification.service';
+import { NotificationDeliveryMetricsService } from '../../../analytics/notification-delivery-metrics.service';
 import {
   Notification,
   NotificationType,
 } from '../entities/notification.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { User } from '../../user/entities/user.entity';
+import { ConversationNotificationPreference } from '../entities/conversation-notification-preference.entity';
 import type { Repository } from 'typeorm';
 import type { Queue } from 'bullmq';
 import { AppLogger } from '../../logger/logger.service';
@@ -69,7 +71,9 @@ describe('notification write-spike burst benchmark', () => {
         }
         if (storedBySourceKey.has(sourceKey)) {
           database.uniqueInsertConflicts += 1;
-          throw { code: '23505' };
+          throw Object.assign(new Error('Duplicate notification source key'), {
+            code: '23505',
+          });
         }
 
         const saved = {
@@ -85,6 +89,12 @@ describe('notification write-spike burst benchmark', () => {
       notificationRepository as unknown as Repository<Notification>,
       preferenceRepository as unknown as Repository<NotificationPreference>,
       userRepository as unknown as Repository<User>,
+      {
+        findOne: jest.fn().mockResolvedValue(null),
+      } as unknown as Repository<ConversationNotificationPreference>,
+      {
+        recordOutcome: jest.fn().mockResolvedValue(undefined),
+      } as unknown as NotificationDeliveryMetricsService,
       queue as unknown as Queue,
       logger as unknown as AppLogger,
       { get: jest.fn(() => 'true') } as unknown as ConfigService,

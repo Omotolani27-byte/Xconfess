@@ -33,6 +33,8 @@ import {
   isEncryptedPayload,
 } from './crypto/message-e2e.crypto';
 import { AnalyticsEventService } from '../analytics/analytics-event.service';
+import { ConversationNotificationPreference } from '../notifications/entities/conversation-notification-preference.entity';
+import { ConversationNotificationPreferencesDto } from './dto/conversation-notification-preferences.dto';
 
 @Injectable()
 export class MessagesService {
@@ -43,6 +45,8 @@ export class MessagesService {
     private readonly confessionRepository: Repository<AnonymousConfession>,
     @InjectRepository(UserAnonymousUser)
     private readonly userAnonRepo: Repository<UserAnonymousUser>,
+    @InjectRepository(ConversationNotificationPreference)
+    private readonly conversationPreferenceRepo: Repository<ConversationNotificationPreference>,
     @InjectRepository(OutboxEvent)
     private readonly outboxRepo: Repository<OutboxEvent>,
     private readonly customMessageRepository: MessageRepository,
@@ -116,7 +120,7 @@ export class MessagesService {
 
       // Create Outbox Event for notification to confession author
       const recipientEmail = this.getRecipientEmail(confession.anonymousUser);
-      if (recipientEmail) {
+      if (recipientEmail && authorUser) {
         await outboxRepo.save(
           outboxRepo.create({
             type: 'message_notification',
@@ -124,7 +128,13 @@ export class MessagesService {
               messageId: savedMessage.id,
               confessionId: confession.id,
               recipientEmail,
+              userId: String(authorUser.id),
               senderId: sender.id,
+              conversation: {
+                confessionId: confession.id,
+                senderId: sender.id,
+              },
+              message: ENCRYPTED_PREVIEW,
               messagePreview: ENCRYPTED_PREVIEW,
             },
             idempotencyKey: `message:${savedMessage.id}`,
@@ -402,7 +412,8 @@ export class MessagesService {
 
       // Create Outbox Event for notification to the original sender
       const recipientEmail = this.getRecipientEmail(message.sender);
-      if (recipientEmail) {
+      const recipientUser = message.sender.userLinks?.[0]?.user;
+      if (recipientEmail && recipientUser) {
         await outboxRepo.save(
           outboxRepo.create({
             type: 'reply_notification',
@@ -410,6 +421,13 @@ export class MessagesService {
               messageId: savedReply.id,
               confessionId: message.confession.id,
               recipientEmail,
+              userId: String(recipientUser.id),
+              senderId: message.sender.id,
+              conversation: {
+                confessionId: message.confession.id,
+                senderId: message.sender.id,
+              },
+              message: ENCRYPTED_PREVIEW,
               replyPreview: ENCRYPTED_PREVIEW,
             },
             idempotencyKey: `reply:${savedReply.id}`,
@@ -429,6 +447,85 @@ export class MessagesService {
       return link.user.getEmail();
     }
     return null;
+  }
+
+  async getConversationNotificationPreferences(
+    confessionId: string,
+    senderId: string,
+    user: User,
+  ): Promise<{ muted: boolean; priority: boolean }> {
+    await this.verifyConversationParticipant(confessionId, senderId, user.id);
+    const preference = await this.conversationPreferenceRepo.findOne({
+      where: { ownerUserId: user.id, confessionId, senderId },
+    });
+    return {
+      muted: preference?.muted ?? false,
+      priority: preference?.priority ?? false,
+    };
+  }
+
+  async setConversationNotificationPreferences(
+    confessionId: string,
+    senderId: string,
+    user: User,
+    updates: ConversationNotificationPreferencesDto,
+  ): Promise<{ muted: boolean; priority: boolean }> {
+    if (
+      typeof updates.muted !== 'boolean' ||
+      typeof updates.priority !== 'boolean'
+    ) {
+      throw new BadRequestException(
+        'Conversation preferences require boolean muted and priority values',
+      );
+    }
+
+    await this.verifyConversationParticipant(confessionId, senderId, user.id);
+    await this.conversationPreferenceRepo.upsert(
+      {
+        ownerUserId: user.id,
+        confessionId,
+        senderId,
+        muted: updates.muted,
+        priority: updates.priority,
+      },
+      ['ownerUserId', 'confessionId', 'senderId'],
+    );
+    return { muted: updates.muted, priority: updates.priority };
+  }
+
+  private async verifyConversationParticipant(
+    confessionId: string,
+    senderId: string,
+    userId: number,
+  ): Promise<void> {
+    const confession = await this.confessionRepository.findOne({
+      where: { id: confessionId },
+      relations: ['anonymousUser'],
+    });
+    if (!confession || confession.isDeleted) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    const userAnons = await this.userAnonRepo.find({ where: { userId } });
+    const anonIds = userAnons.map((link) => link.anonymousUserId);
+    const viewerRole = this.resolveThreadViewerRole(
+      confession.anonymousUser?.id,
+      senderId,
+      anonIds,
+    );
+    if (!viewerRole) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    const hasMessages = await this.messageRepository.exist({
+      where: {
+        confession: { id: confessionId },
+        sender: { id: senderId },
+      },
+    });
+    if (!hasMessages) {
+      throw new NotFoundException('Conversation not found');
+    }
   }
 
   /**

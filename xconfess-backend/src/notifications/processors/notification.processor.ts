@@ -25,9 +25,11 @@ export interface NotificationJobData {
   userId: string;
   notificationId?: string;
   type: string; // Unified with NotificationType or string
+  locale?: NotificationCopyLocale;
   title: string;
   message: string;
   metadata?: any;
+  conversationPriority?: boolean;
   correlationId?: string;
   _meta?: {
     originalJobId: string | undefined;
@@ -112,16 +114,21 @@ export class NotificationProcessor extends WorkerHost {
       );
     }
 
-    const startedAt = Date.now();
-    await this.emailNotificationService.sendEmail(job.data);
-    this.appLogger.observeTimer(
-      'notification_queue_processing_duration_ms',
-      Date.now() - startedAt,
-      {
-        queue: NOTIFICATION_QUEUE,
-        jobName: job.name,
-      },
-    );
+    const correlationId =
+      job.data.correlationId ?? CorrelationContext.getOrGenerateRequestId();
+    await CorrelationContext.run(correlationId, async () => {
+      const startedAt = Date.now();
+      await this.emailNotificationService.sendEmail(job.data);
+      await this.recordDeliveryOutcome('sent');
+      this.appLogger.observeTimer(
+        'notification_queue_processing_duration_ms',
+        Date.now() - startedAt,
+        {
+          queue: NOTIFICATION_QUEUE,
+          jobName: job.name,
+        },
+      );
+    });
   }
 
   // --------------------------------------------------------------- on:failed
@@ -154,6 +161,7 @@ export class NotificationProcessor extends WorkerHost {
     );
 
     const isExhausted = job.attemptsMade >= maxAttempts;
+    await this.recordDeliveryOutcome(isExhausted ? 'failed' : 'retried');
 
     if (!isExhausted) {
       this.appLogger.incrementCounter('notification_queue_retry_total', 1, {
@@ -210,6 +218,19 @@ export class NotificationProcessor extends WorkerHost {
           removeOnComplete: false,
           removeOnFail: false,
         },
+      );
+    }
+  }
+
+  private async recordDeliveryOutcome(
+    outcome: 'sent' | 'retried' | 'failed',
+  ): Promise<void> {
+    try {
+      await this.deliveryMetrics.recordOutcome(outcome);
+    } catch (metricError) {
+      this.logger.error(
+        `Failed to persist notification delivery aggregate (${outcome})`,
+        metricError instanceof Error ? metricError.stack : undefined,
       );
     }
   }

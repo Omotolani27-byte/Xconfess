@@ -11,6 +11,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { User } from '../user/entities/user.entity';
 import { MessageRepository } from './repository/message.repository';
 import { encryptMessage, generateMessageKeyPair, buildThreadId } from './crypto/message-e2e.crypto';
+import { ConversationNotificationPreference } from '../notifications/entities/conversation-notification-preference.entity';
 
 describe('MessagesService', () => {
   let service: MessagesService;
@@ -20,6 +21,7 @@ describe('MessagesService', () => {
   let anonUserService: AnonymousUserService;
   let customMessageRepository: MessageRepository;
   let dataSource: DataSource;
+  let conversationPreferenceRepo: Repository<ConversationNotificationPreference>;
   let messageQueryBuilder: any;
 
   const mockUser: User = { id: 1 } as User;
@@ -61,6 +63,7 @@ describe('MessagesService', () => {
             save: jest.fn(),
             find: jest.fn(),
             findOne: jest.fn(),
+            exist: jest.fn(),
             createQueryBuilder: jest.fn(() => messageQueryBuilder),
             manager: {
               transaction: jest.fn(),
@@ -77,6 +80,13 @@ describe('MessagesService', () => {
           provide: getRepositoryToken(UserAnonymousUser),
           useValue: {
             find: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(ConversationNotificationPreference),
+          useValue: {
+            findOne: jest.fn(),
+            upsert: jest.fn(),
           },
         },
         {
@@ -123,6 +133,9 @@ describe('MessagesService', () => {
     userAnonRepo = module.get<Repository<UserAnonymousUser>>(
       getRepositoryToken(UserAnonymousUser),
     );
+    conversationPreferenceRepo = module.get<
+      Repository<ConversationNotificationPreference>
+    >(getRepositoryToken(ConversationNotificationPreference));
     anonUserService = module.get<AnonymousUserService>(AnonymousUserService);
     customMessageRepository = module.get<MessageRepository>(MessageRepository);
     dataSource = module.get<DataSource>(DataSource);
@@ -162,9 +175,17 @@ describe('MessagesService', () => {
     });
 
     it('should persist a valid E2E envelope', async () => {
+      const authorUser = {
+        id: 17,
+        canReceiveReplies: jest.fn().mockReturnValue(true),
+        getEmail: jest.fn().mockReturnValue('author@example.invalid'),
+      };
       const confession = {
         id: mockConfessionId,
-        anonymousUser: { id: mockAnonId, userLinks: [] },
+        anonymousUser: {
+          id: mockAnonId,
+          userLinks: [{ user: authorUser }],
+        },
       };
       jest.spyOn(confessionRepo, 'findOne').mockResolvedValue(confession as any);
       jest
@@ -172,11 +193,15 @@ describe('MessagesService', () => {
         .mockResolvedValue({ id: mockSenderId } as any);
 
       const mockSave = jest.fn().mockImplementation((m) => Promise.resolve({ id: 1, ...m }));
+      const outboxSave = jest.fn().mockResolvedValue(undefined);
       const mockManager = {
         getRepository: jest.fn((entity) =>
           entity === Message
             ? { create: jest.fn((value) => value), save: mockSave }
-            : { create: jest.fn((value) => value), save: jest.fn() },
+            : {
+                create: jest.fn((value) => value),
+                save: outboxSave,
+              },
         ),
       };
       jest.spyOn(dataSource, 'transaction').mockImplementation(async (fn: any) => fn(mockManager));
@@ -188,6 +213,19 @@ describe('MessagesService', () => {
 
       expect(result.content).toBe(encryptedReply);
       expect(result.isEncrypted).toBe(true);
+      expect(outboxSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'message_notification',
+          payload: expect.objectContaining({
+            userId: '17',
+            conversation: {
+              confessionId: mockConfessionId,
+              senderId: mockSenderId,
+            },
+            message: '[Encrypted message]',
+          }),
+        }),
+      );
     });
   });
 
@@ -219,6 +257,104 @@ describe('MessagesService', () => {
         'AUTHOR',
       );
       expect(messageRepo.createQueryBuilder).toHaveBeenCalledWith('message');
+    });
+
+    describe('conversation notification preferences', () => {
+      const conversation = {
+        id: mockConfessionId,
+        isDeleted: false,
+        anonymousUser: { id: mockAnonId },
+      };
+
+      beforeEach(() => {
+        jest.spyOn(confessionRepo, 'findOne').mockResolvedValue(conversation as any);
+        jest
+          .spyOn(userAnonRepo, 'find')
+          .mockResolvedValue([{ anonymousUserId: mockAnonId }] as any);
+        jest.spyOn(messageRepo, 'exist').mockResolvedValue(true);
+      });
+
+      it('returns account-scoped defaults and persists idempotent overrides', async () => {
+        jest
+          .spyOn(conversationPreferenceRepo, 'findOne')
+          .mockResolvedValue(null);
+        const updates = { muted: true, priority: false };
+
+        await expect(
+          service.getConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+          ),
+        ).resolves.toEqual({ muted: false, priority: false });
+
+        await expect(
+          service.setConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+            updates,
+          ),
+        ).resolves.toEqual(updates);
+        await expect(
+          service.setConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+            updates,
+          ),
+        ).resolves.toEqual(updates);
+
+        expect(conversationPreferenceRepo.upsert).toHaveBeenCalledTimes(2);
+        expect(conversationPreferenceRepo.upsert).toHaveBeenCalledWith(
+          {
+            ownerUserId: mockUser.id,
+            confessionId: mockConfessionId,
+            senderId: mockSenderId,
+            ...updates,
+          },
+          ['ownerUserId', 'confessionId', 'senderId'],
+        );
+      });
+
+      it('returns not found for cross-account and nonexistent conversations', async () => {
+        jest
+          .spyOn(userAnonRepo, 'find')
+          .mockResolvedValue([{ anonymousUserId: 'unrelated-anon' }] as any);
+        await expect(
+          service.getConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+          ),
+        ).rejects.toThrow(NotFoundException);
+
+        jest.spyOn(userAnonRepo, 'find').mockResolvedValue([
+          { anonymousUserId: mockAnonId },
+        ] as any);
+        jest.spyOn(messageRepo, 'exist').mockResolvedValue(false);
+        await expect(
+          service.setConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+            { muted: false, priority: false },
+          ),
+        ).rejects.toThrow(NotFoundException);
+        expect(conversationPreferenceRepo.upsert).not.toHaveBeenCalled();
+      });
+
+      it('rejects non-boolean overrides without writing them', async () => {
+        await expect(
+          service.setConversationNotificationPreferences(
+            mockConfessionId,
+            mockSenderId,
+            mockUser,
+            { muted: 'true', priority: false } as any,
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(conversationPreferenceRepo.upsert).not.toHaveBeenCalled();
+      });
     });
 
     it('should return messages if user is sender', async () => {
@@ -285,21 +421,33 @@ describe('MessagesService', () => {
 
   describe('reply', () => {
     it('should allow reply when user is confession author', async () => {
+      const senderUser = {
+        id: 23,
+        getEmail: jest.fn().mockReturnValue('sender@example.invalid'),
+      };
       const message = {
         id: 1,
         hasReply: false,
-        confession: { id: 'c1', anonymousUser: { id: mockAnonId } },
+        confession: {
+          id: mockConfessionId,
+          anonymousUser: { id: mockAnonId },
+        },
+        sender: {
+          id: mockSenderId,
+          userLinks: [{ user: senderUser }],
+        },
       } as any;
       jest.spyOn(messageRepo, 'findOne').mockResolvedValue(message);
       jest
         .spyOn(userAnonRepo, 'find')
         .mockResolvedValue([{ anonymousUserId: mockAnonId }] as any);
       const mockSave = jest.fn().mockImplementation((m) => Promise.resolve({ ...m }));
+      const outboxSave = jest.fn().mockResolvedValue(undefined);
       const mockManager = {
         getRepository: jest.fn((entity) =>
           entity === Message
             ? { save: mockSave }
-            : { create: jest.fn((value) => value), save: jest.fn() },
+            : { create: jest.fn((value) => value), save: outboxSave },
         ),
       };
       jest
@@ -310,6 +458,20 @@ describe('MessagesService', () => {
       expect(message.hasReply).toBe(true);
       expect(message.replyContent).toBe(encryptedReply);
       expect(mockSave).toHaveBeenCalledWith(message);
+      expect(outboxSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'reply_notification',
+          payload: expect.objectContaining({
+            userId: '23',
+            senderId: mockSenderId,
+            conversation: {
+              confessionId: mockConfessionId,
+              senderId: mockSenderId,
+            },
+            message: '[Encrypted message]',
+          }),
+        }),
+      );
     });
 
     it('should reject plaintext reply', async () => {

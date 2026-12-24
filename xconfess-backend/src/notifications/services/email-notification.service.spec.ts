@@ -122,6 +122,27 @@ describe('EmailNotificationService', () => {
       expect(mockTransporter.sendMail).not.toHaveBeenCalled();
     });
 
+    it('sends a priority conversation notification despite disabled email preferences', async () => {
+      mockPreferenceRepository.findOne.mockResolvedValue({
+        ...basePreference,
+        enableEmailNotifications: false,
+        emailNewMessage: false,
+      });
+      mockUserRepository.findOne.mockResolvedValue({
+        notificationPreferences: { messages: { email: false } },
+      });
+
+      await service.sendEmail({
+        ...jobData,
+        conversationPriority: true,
+      });
+
+      expect(mockUserRepository.findOne).not.toHaveBeenCalled();
+      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({ to: basePreference.emailAddress }),
+      );
+    });
+
     it('should not send email if user has no email address', async () => {
       mockPreferenceRepository.findOne.mockResolvedValue({
         ...basePreference,
@@ -192,11 +213,12 @@ describe('EmailNotificationService', () => {
       const mailOptions = mockTransporter.sendMail.mock.calls[0][0];
 
       expect(mailOptions.to).toBe('test@example.com');
-      expect(mailOptions.subject).toBe('New Message on xConfess');
+      expect(mailOptions.subject).toBe('New message on xConfess');
       expect(mailOptions.html).toContain(
-        "You've received a new anonymous message",
+        'You received a new anonymous message.',
       );
-      expect(mailOptions.html).toContain('You got a new message');
+      expect(mailOptions.html).not.toContain('You got a new message');
+      expect(mailOptions.text).not.toContain('You got a new message');
     });
 
     it('should send a message batch email with correct template', async () => {
@@ -211,8 +233,8 @@ describe('EmailNotificationService', () => {
       expect(mockTransporter.sendMail).toHaveBeenCalledTimes(1);
       const mailOptions = mockTransporter.sendMail.mock.calls[0][0];
 
-      expect(mailOptions.subject).toBe('5 New Messages on xConfess');
-      expect(mailOptions.html).toContain("You've received multiple messages");
+      expect(mailOptions.subject).toBe('5 new messages on xConfess');
+      expect(mailOptions.html).toContain('You have 5 unread messages.');
       expect(mailOptions.html).toContain('5');
     });
 
@@ -229,9 +251,42 @@ describe('EmailNotificationService', () => {
       expect(mockTransporter.sendMail).toHaveBeenCalledTimes(1);
       const mailOptions = mockTransporter.sendMail.mock.calls[0][0];
 
-      expect(mailOptions.subject).toBe('System Alert');
-      expect(mailOptions.html).toContain('System Alert');
-      expect(mailOptions.html).toContain('Scheduled maintenance soon.');
+      expect(mailOptions.subject).toBe('Account update on xConfess');
+      expect(mailOptions.html).toContain(
+        'There is a new update for your account.',
+      );
+      expect(mailOptions.html).not.toContain('System Alert');
+      expect(mailOptions.text).not.toContain('Scheduled maintenance soon.');
+    });
+
+    it('sends translated copy without including a private message body', async () => {
+      mockPreferenceRepository.findOne.mockResolvedValue(basePreference);
+      const privateBody = 'PRIVATE-BODY <script>alert("private")</script>';
+
+      await service.sendEmail({
+        ...jobData,
+        message: privateBody,
+        locale: 'es',
+      });
+
+      const mailOptions = mockTransporter.sendMail.mock.calls[0][0];
+      expect(mailOptions.subject).toBe('Nuevo mensaje en xConfess');
+      expect(mailOptions.html).toContain('Has recibido un nuevo mensaje anónimo.');
+      expect(mailOptions.html).not.toContain(privateBody);
+      expect(mailOptions.text).not.toContain(privateBody);
+      expect(mailOptions.html).not.toContain('<script>');
+    });
+
+    it('fails delivery for an unregistered notification kind so retries can surface it', async () => {
+      mockPreferenceRepository.findOne.mockResolvedValue(basePreference);
+
+      await expect(
+        service.sendEmail({
+          ...jobData,
+          type: 'new_notification_kind',
+        }),
+      ).rejects.toThrow('Unsupported notification template key');
+      expect(mockTransporter.sendMail).not.toHaveBeenCalled();
     });
 
     it('uses the persisted notification as the queued job source of truth', async () => {

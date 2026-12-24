@@ -1,0 +1,101 @@
+{
+  "new_message": {
+    "subject": "Nouveau message sur xConfess",
+    "heading": "Nouveau message",
+    "body": "Vous avez reçu un nouveau message anonyme.",
+    "action": "Voir les messages",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "message_batch": {
+    "subject": "{{count}} nouveaux messages sur xConfess",
+    "heading": "Nouveaux messages",
+    "body": "Vous avez {{count}} messages non lus.",
+    "action": "Voir les messages",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "system": {
+    "subject": "Mise à jour du compte sur xConfess",
+    "heading": "Mise à jour du compte",
+    "body": "Une nouvelle mise à jour concerne votre compte.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "mention": {
+    "subject": "Vous avez été mentionné sur xConfess",
+    "heading": "Vous avez été mentionné",
+    "body": "Quelqu’un vous a mentionné dans une conversation.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "comment_reply": {
+    "subject": "Nouvelle réponse sur xConfess",
+    "heading": "Nouvelle réponse",
+    "body": "Quelqu’un a répondu à votre commentaire.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "message_notification": {
+    "subject": "Nouveau message sur xConfess",
+    "heading": "Nouveau message",
+    "body": "Vous avez reçu un nouveau message anonyme.",
+    "action": "Voir les messages",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "reply_notification": {
+    "subject": "Nouvelle réponse sur xConfess",
+    "heading": "Nouvelle réponse",
+    "body": "Vous avez reçu une réponse à votre message.",
+    "action": "Voir les messages",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "comment_notification": {
+    "subject": "Nouveau commentaire sur xConfess",
+    "heading": "Nouveau commentaire",
+    "body": "Quelqu’un a commenté une confession que vous suivez.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "reaction_notification": {
+    "subject": "Nouvelle réaction sur xConfess",
+    "heading": "Nouvelle réaction",
+    "body": "Quelqu’un a réagi à une confession que vous suivez.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "reaction_update": {
+    "subject": "Mise à jour d’une réaction sur xConfess",
+    "heading": "Mise à jour d’une réaction",
+    "body": "Une réaction à une confession que vous suivez a été mise à jour.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  },
+  "report_notification": {
+    "subject": "Signalement de modération sur xConfess",
+    "heading": "Signalement de modération",
+    "body": "Un signalement est prêt à être examiné.",
+    "action": "Ouvrir xConfess",
+    "preferencePrompt": "Gérez vos",
+    "preferenceLink": "préférences de notification",
+    "footer": "xConfess — Confessions anonymes"
+  }
+}

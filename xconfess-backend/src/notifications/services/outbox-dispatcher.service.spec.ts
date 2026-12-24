@@ -189,4 +189,49 @@ describe('OutboxDispatcherService', () => {
     expect(skippedEvent.processedAt).toBeInstanceOf(Date);
     expect(outboxRepo.save).toHaveBeenCalledWith(skippedEvent);
   });
+
+  it('leaves a conversation notification retryable when policy lookup fails', async () => {
+    const event = {
+      ...mockOutboxEvent,
+      id: 'event-policy-retry',
+      payload: {
+        userId: '17',
+        conversation: {
+          confessionId: '11111111-1111-4111-8111-111111111111',
+          senderId: '22222222-2222-4222-8222-222222222222',
+        },
+      },
+      status: OutboxStatus.PENDING,
+      retryCount: 0,
+    } as OutboxEvent;
+    (notificationService.enqueueNotification as jest.Mock).mockRejectedValue(
+      new Error('conversation preference store unavailable'),
+    );
+
+    const transactionManagerMock = {
+      createQueryBuilder: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      setOnLocked: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([event]),
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      whereInIds: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({}),
+    };
+    (outboxRepo.manager.transaction as jest.Mock).mockImplementation(
+      async (cb) => cb(transactionManagerMock),
+    );
+
+    await service.handleOutbox();
+
+    expect(event.status).toBe(OutboxStatus.FAILED);
+    expect(event.retryCount).toBe(1);
+    expect(event.lastError).toContain(
+      'conversation preference store unavailable',
+    );
+    expect(outboxRepo.save).toHaveBeenCalledWith(event);
+  });
 });

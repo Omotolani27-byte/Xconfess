@@ -128,6 +128,11 @@ Stellar-specific errors (wallet, network, contract) are handled by `handleStella
 - **Inbox Handling**: The messages inbox detects backend connectivity issues and displays an offline state with manual retry triggers.
 - **Skeleton Loaders**: Used across all data-fetching components to prevent layout shift during loading or failure states.
 
+### Conversation Search
+- Search in Messages runs locally against the decrypted messages in the currently selected conversation.
+- Search terms are not sent to the backend, placed in the URL, persisted, or logged. Messages marked deleted are excluded from results.
+- If conversation loading fails, use the existing retry control; search is available after messages load.
+
 ## Notes
 
 - The frontend expects the backend to be running for real data.

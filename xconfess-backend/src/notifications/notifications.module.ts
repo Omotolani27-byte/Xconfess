@@ -73,6 +73,7 @@ const jobsEnabled = process.env.ENABLE_BACKGROUND_JOBS === 'true';
     AuditLogModule,
     LoggerModule,
     EmailModule,
+    AnalyticsModule,
   ],
   controllers: [NotificationController, DlqAdminController],
   providers: [

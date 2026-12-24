@@ -2,17 +2,20 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Param,
   Body,
   Req,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { OwnershipGuard } from '../common/guards/ownership.guard';
 import { Ownership } from '../common/decorators/ownership.decorator';
 import { MessagesService } from './messages.service';
 import { CreateMessageDto, ReplyMessageDto } from './dto/message.dto';
+import { ConversationNotificationPreferencesDto } from './dto/conversation-notification-preferences.dto';
 import { RateLimitGuard } from '../auth/guard/rate-limit.guard';
 import { RateLimit } from '../auth/guard/rate-limit.decorator';
 
@@ -43,6 +46,38 @@ export class MessagesController {
   @RateLimit(10, 60, 3, 60)
   async replyMessage(@Body() dto: ReplyMessageDto, @Req() req: any) {
     return this.messagesService.reply(dto, req.user);
+  }
+
+  @Get('conversations/:confessionId/:senderId/preferences')
+  async getConversationNotificationPreferences(
+    @Param('confessionId', new ParseUUIDPipe({ version: '4' }))
+    confessionId: string,
+    @Param('senderId', new ParseUUIDPipe({ version: '4' }))
+    senderId: string,
+    @Req() req: any,
+  ) {
+    return this.messagesService.getConversationNotificationPreferences(
+      confessionId,
+      senderId,
+      req.user,
+    );
+  }
+
+  @Put('conversations/:confessionId/:senderId/preferences')
+  async setConversationNotificationPreferences(
+    @Param('confessionId', new ParseUUIDPipe({ version: '4' }))
+    confessionId: string,
+    @Param('senderId', new ParseUUIDPipe({ version: '4' }))
+    senderId: string,
+    @Body() dto: ConversationNotificationPreferencesDto,
+    @Req() req: any,
+  ) {
+    return this.messagesService.setConversationNotificationPreferences(
+      confessionId,
+      senderId,
+      req.user,
+      dto,
+    );
   }
 
   /**

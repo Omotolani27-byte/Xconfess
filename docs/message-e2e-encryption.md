@@ -180,10 +180,35 @@ explicit destructive **Start fresh** action.
 
 - Email/push previews use the constant `[Encrypted message]` — no plaintext leaks server-side.
 
+### Per-conversation notification overrides
+
+Authenticated participants can read and replace their own mute/priority settings
+for an existing conversation. The settings are keyed by the account owner,
+confession, and sender anonymous identity, so they persist across the owner's
+devices without exposing them to the other participant.
+
+`GET /api/messages/conversations/{confessionId}/{senderId}/preferences` returns
+`{ "muted": false, "priority": false }` when no override has been saved.
+`PUT` to the same path accepts and returns both boolean fields:
+
+```json
+{ "muted": true, "priority": false }
+```
+
+The `PUT` operation replaces the preference record and is safe to repeat.
+Both methods return `404` for a nonexistent conversation or a requester who is
+not one of its participants. Malformed UUID path parameters or non-boolean
+values are rejected. At notification enqueue time, mute takes precedence and
+suppresses the conversation notification; priority bypasses ordinary email
+preference suppression unless the conversation is muted. Priority does not
+bypass missing recipient email configuration.
+
 ## API reference
 
 | Method | Path | Description |
 |--------|------|-------------|
+| `GET` | `/api/messages/conversations/:confessionId/:senderId/preferences` | Read the authenticated participant's conversation notification overrides |
+| `PUT` | `/api/messages/conversations/:confessionId/:senderId/preferences` | Idempotently replace the authenticated participant's mute/priority overrides |
 | `PUT` | `/api/messages/keys` | Register session public key (+ optional backup) |
 | `GET` | `/api/messages/keys/me` | Current session key status |
 | `GET` | `/api/messages/keys/backup` | Download wrapped private key backup |

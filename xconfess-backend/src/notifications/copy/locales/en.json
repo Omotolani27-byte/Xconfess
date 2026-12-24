@@ -1,0 +1,101 @@
+{
+  "new_message": {
+    "subject": "New message on xConfess",
+    "heading": "New message",
+    "body": "You received a new anonymous message.",
+    "action": "View messages",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "message_batch": {
+    "subject": "{{count}} new messages on xConfess",
+    "heading": "New messages",
+    "body": "You have {{count}} unread messages.",
+    "action": "View messages",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "system": {
+    "subject": "Account update on xConfess",
+    "heading": "Account update",
+    "body": "There is a new update for your account.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "mention": {
+    "subject": "You were mentioned on xConfess",
+    "heading": "You were mentioned",
+    "body": "Someone mentioned you in a conversation.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "comment_reply": {
+    "subject": "New reply on xConfess",
+    "heading": "New reply",
+    "body": "Someone replied to your comment.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "message_notification": {
+    "subject": "New message on xConfess",
+    "heading": "New message",
+    "body": "You received a new anonymous message.",
+    "action": "View messages",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "reply_notification": {
+    "subject": "New reply on xConfess",
+    "heading": "New reply",
+    "body": "You received a reply to your message.",
+    "action": "View messages",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "comment_notification": {
+    "subject": "New comment on xConfess",
+    "heading": "New comment",
+    "body": "Someone commented on a confession you follow.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "reaction_notification": {
+    "subject": "New reaction on xConfess",
+    "heading": "New reaction",
+    "body": "Someone reacted to a confession you follow.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "reaction_update": {
+    "subject": "Reaction update on xConfess",
+    "heading": "Reaction update",
+    "body": "There is an update to a reaction on a confession you follow.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  },
+  "report_notification": {
+    "subject": "Moderation report on xConfess",
+    "heading": "Moderation report",
+    "body": "A report is ready for review.",
+    "action": "Open xConfess",
+    "preferencePrompt": "Manage your",
+    "preferenceLink": "notification preferences",
+    "footer": "xConfess — Anonymous Confessions"
+  }
+}
